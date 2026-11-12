@@ -66,21 +66,73 @@ def _log_moneyness_axis(lower, upper):
     }
 
 
-def _log_cell_edges(moneyness):
-    """Outer edges of heatmap cells centred on ``moneyness`` on a log axis.
+# Log half-width of a lone cell, which has no neighbour to size it.
+_SINGLE_CELL_LOG_HALF_WIDTH = 0.05
 
-    Plotly places cell boundaries at log midpoints and extends the end cells
-    by half their neighbouring gap, so the plotted range reaches past the
-    lowest and highest K/S.
+
+def _log_cell_edges(moneyness):
+    """Cell edges (one more than cells) around sorted K/S values on a log axis.
+
+    Edges sit at log midpoints between neighbours; the end cells extend by
+    half their neighbouring gap, so the edges reach past the lowest and
+    highest K/S. Empty input gives no edges.
     """
-    if len(moneyness) == 0:
-        return _EMPTY_MONEYNESS_RANGE
-    if len(moneyness) < 2:
-        return moneyness[0], moneyness[-1]
-    return (
-        moneyness[0] / np.sqrt(moneyness[1] / moneyness[0]),
-        moneyness[-1] * np.sqrt(moneyness[-1] / moneyness[-2]),
+    values = np.asarray(moneyness, dtype=float)
+    if len(values) == 0:
+        return values
+    if len(values) == 1:
+        half = np.exp(_SINGLE_CELL_LOG_HALF_WIDTH)
+        return np.array([values[0] / half, values[0] * half])
+    inner = np.sqrt(values[:-1] * values[1:])
+    return np.concatenate([
+        [values[0] / np.sqrt(values[1] / values[0])],
+        inner,
+        [values[-1] * np.sqrt(values[-1] / values[-2])],
+    ])
+
+
+def _row_edges(positions):
+    """Edges (one more than rows) at midpoints, the end rows mirrored."""
+    values = np.asarray(positions, dtype=float)
+    if len(values) == 1:
+        return np.array([values[0] * 0.5, values[0] * 1.5])
+    inner = (values[:-1] + values[1:]) / 2
+    return np.concatenate([
+        [values[0] - (inner[0] - values[0])],
+        inner,
+        [values[-1] + (values[-1] - inner[-1])],
+    ])
+
+
+def _strike_grids(long_frame):
+    """IV, strike and K/S grids (expiry rows by strike columns).
+
+    Cells are placed by strike; each cell's K/S comes from its own row. A
+    cell the frame lacks has NaN IV and the K/S its strike has in that row.
+    """
+    frame = long_frame[np.isfinite(long_frame["moneyness"].to_numpy(dtype=float))]
+    iv_grid = (
+        frame.pivot(index="tau", columns="strike", values="iv")
+        .sort_index(axis=0)
+        .sort_index(axis=1)
     )
+    moneyness_grid = (
+        frame.pivot(index="tau", columns="strike", values="moneyness")
+        .reindex(index=iv_grid.index, columns=iv_grid.columns)
+    )
+    strikes = iv_grid.columns.to_numpy(dtype=float)
+    ratio = (frame["moneyness"] / frame["strike"]).groupby(frame["tau"]).first()
+    ratio = ratio.reindex(iv_grid.index).to_numpy(dtype=float)
+    moneyness_grid = moneyness_grid.fillna(
+        pd.DataFrame(
+            np.outer(ratio, strikes), index=iv_grid.index, columns=iv_grid.columns
+        )
+    )
+    strike_grid = pd.DataFrame(
+        np.tile(strikes, (len(iv_grid), 1)),
+        index=iv_grid.index, columns=iv_grid.columns,
+    )
+    return frame, iv_grid, strike_grid, moneyness_grid
 
 
 def _require_columns(frame: pd.DataFrame, required: set[str], name: str) -> None:
@@ -188,8 +240,11 @@ def _surface_hover_text(
     return "<br>".join(parts)
 
 
-def _heatmap_customdata(long_frame, iv_grid, strike_grid, iv_source=None):
-    customdata = strike_grid.to_numpy(dtype=float)
+def _heatmap_customdata(
+    long_frame, iv_grid, strike_grid, moneyness_grid, iv_source=None,
+):
+    """Per-cell hover fields: strike, [source], [value type], then K/S."""
+    fields = [strike_grid.to_numpy(dtype=float)]
     strike_hover = "Strike: %{hovertext}<br>"
     source_hover = ""
     value_type_hover = ""
@@ -198,10 +253,6 @@ def _heatmap_customdata(long_frame, iv_grid, strike_grid, iv_source=None):
         "source" in long_frame.columns or "interpolation_method" in long_frame.columns
     )
     has_value_type = "surface_value_type" in long_frame.columns
-    if not has_source and not has_value_type:
-        return customdata, strike_hover, source_hover, value_type_hover
-
-    fields = [customdata]
     if has_source:
         display_source = (
             long_frame["source"].copy()
@@ -218,7 +269,7 @@ def _heatmap_customdata(long_frame, iv_grid, strike_grid, iv_source=None):
                 long_frame["interpolation_method"],
             )
         source_grid = long_frame.assign(source=display_source.map(_source_label)).pivot(
-            index="tau", columns="moneyness", values="source"
+            index="tau", columns="strike", values="source"
         ).reindex(index=iv_grid.index, columns=iv_grid.columns)
         fields.append(source_grid.to_numpy())
     if has_value_type:
@@ -227,15 +278,18 @@ def _heatmap_customdata(long_frame, iv_grid, strike_grid, iv_source=None):
                 "Observed", observed_label(iv_source)
             )
         ).pivot(
-            index="tau", columns="moneyness", values="surface_value_type"
+            index="tau", columns="strike", values="surface_value_type"
         ).reindex(index=iv_grid.index, columns=iv_grid.columns)
         fields.append(value_type_grid.to_numpy())
+    fields.append(moneyness_grid.to_numpy(dtype=float))
 
-    combined = np.empty((*iv_grid.shape, len(fields)), dtype=object)
+    combined = np.empty(
+        (*iv_grid.shape, len(fields)),
+        dtype=object if len(fields) > 2 else float,
+    )
     for index, values in enumerate(fields):
         combined[:, :, index] = values
 
-    customdata = combined
     next_index = 1
     if has_source:
         source_label = "Value source" if has_value_type else "IV from"
@@ -243,7 +297,7 @@ def _heatmap_customdata(long_frame, iv_grid, strike_grid, iv_source=None):
         next_index += 1
     if has_value_type:
         value_type_hover = f"Surface value: %{{customdata[{next_index}]}}<br>"
-    return customdata, strike_hover, source_hover, value_type_hover
+    return combined, strike_hover, source_hover, value_type_hover
 
 
 def make_iv_heatmap(
@@ -252,65 +306,59 @@ def make_iv_heatmap(
 ) -> go.Figure:
     """Create a moneyness-by-expiry heatmap without filling IV itself.
 
-    ``moneyness_range`` (low, high) sets the K/S axis and its ticks; the axis
-    reaches further only to show the end cells whole. Without it the axis
-    follows the cells.
+    Each expiry is its own trace, with cell edges at its own K/S, on one
+    shared colour axis. ``moneyness_range`` (low, high) sets the K/S axis and
+    its ticks; the axis reaches further only to show the end cells whole.
+    Without it the axis follows the cells.
     """
     _require_columns(long_frame, _LONG_FRAME_COLUMNS, "long_frame")
 
-    iv_grid = (
-        long_frame.pivot(index="tau", columns="moneyness", values="iv")
-        .sort_index(axis=0)
-        .sort_index(axis=1)
-    )
-    strike_grid = (
-        long_frame.pivot(index="tau", columns="moneyness", values="strike")
-        .reindex(index=iv_grid.index, columns=iv_grid.columns)
-    )
-
+    frame, iv_grid, strike_grid, moneyness_grid = _strike_grids(long_frame)
     customdata, strike_hover, source_hover, value_type_hover = (
-        _heatmap_customdata(long_frame, iv_grid, strike_grid, iv_source)
+        _heatmap_customdata(frame, iv_grid, strike_grid, moneyness_grid, iv_source)
     )
-    expiry_labels = _expiry_labels(long_frame, iv_grid.index)
-    y_values = expiry_labels if equal_expiry_spacing else iv_grid.index.to_numpy(
-        dtype=float
-    )
-    maturity_text = np.repeat(
-        np.asarray(_maturity_hover(long_frame, iv_grid.index), dtype=object)[:, None],
-        len(iv_grid.columns), axis=1,
-    )
+    moneyness_index = customdata.shape[2] - 1
+    taus = iv_grid.index.to_numpy(dtype=float)
+    expiry_labels = _expiry_labels(frame, iv_grid.index)
+    maturity_text = _maturity_hover(frame, iv_grid.index)
+    row_positions = np.arange(len(taus), dtype=float) if equal_expiry_spacing else taus
+    row_edges = _row_edges(row_positions) if len(taus) else row_positions
 
-    trace = go.Heatmap(
-        x=iv_grid.columns.to_numpy(dtype=float),
-        y=y_values,
-        z=iv_grid.to_numpy(dtype=float),
-        customdata=customdata,
-        text=maturity_text,
-        hovertext=np.asarray([
-            [_format_strike(strike) for strike in row]
-            for row in strike_grid.to_numpy(dtype=float)
-        ], dtype=object),
-        connectgaps=False,
-        xgap=1,
-        ygap=1,
-        colorbar={
-            "title": {"text": "IV", "side": "top"},
-            "tickformat": ".0%",
-            "thickness": 14,
-            "xpad": 8,
-        },
-        hovertemplate=(
-            "%{text}<br>"
-            "K / S: %{x:.4f}<br>"
-            + strike_hover
-            + source_hover
-            + value_type_hover
-            + f"{_iv_label(iv_source)}: %{{z:.2%}}<extra></extra>"
-        ),
-        colorscale="Viridis",
+    hovertemplate = (
+        "%{text}<br>"
+        f"K / S: %{{customdata[{moneyness_index}]:.4f}}<br>"
+        + strike_hover
+        + source_hover
+        + value_type_hover
+        + f"{_iv_label(iv_source)}: %{{z:.2%}}<extra></extra>"
     )
-    figure = go.Figure(data=[trace])
-    lower, upper = _log_cell_edges(iv_grid.columns.to_numpy(dtype=float))
+    traces = []
+    lowest, highest = [], []
+    for row, label in enumerate(expiry_labels):
+        edges = _log_cell_edges(moneyness_grid.iloc[row].to_numpy(dtype=float))
+        lowest.append(edges[0])
+        highest.append(edges[-1])
+        strikes = strike_grid.iloc[row].to_numpy(dtype=float)
+        traces.append(go.Heatmap(
+            x=edges,
+            y=row_edges[row:row + 2],
+            z=iv_grid.iloc[[row]].to_numpy(dtype=float),
+            customdata=customdata[row:row + 1],
+            text=np.full((1, len(strikes)), maturity_text[row], dtype=object),
+            hovertext=np.asarray(
+                [[_format_strike(strike) for strike in strikes]], dtype=object
+            ),
+            name=label,
+            connectgaps=False,
+            xgap=1,
+            ygap=1,
+            coloraxis="coloraxis",
+            hovertemplate=hovertemplate,
+        ))
+    figure = go.Figure(data=traces)
+    lower, upper = (
+        (min(lowest), max(highest)) if traces else _EMPTY_MONEYNESS_RANGE
+    )
     ticks_over = (lower, upper) if moneyness_range is None else moneyness_range
     lower, upper = min(lower, ticks_over[0]), max(upper, ticks_over[1])
     figure.update_layout(
@@ -318,23 +366,26 @@ def make_iv_heatmap(
             **_log_moneyness_axis(*ticks_over),
             "range": [np.log10(lower), np.log10(upper)],
         },
+        coloraxis={
+            "colorscale": "Viridis",
+            "colorbar": {
+                "title": {"text": "IV", "side": "top"},
+                "tickformat": ".0%",
+                "thickness": 14,
+                "xpad": 8,
+                "len": 0.9,
+                "nticks": 10,
+                "lenmode": "fraction",
+            },
+        },
         yaxis_title="Expiry (UTC)" if equal_expiry_spacing else "tau (years)",
         plot_bgcolor="rgba(128, 128, 128, 0.18)",
         height=430,
         margin={"l": 12, "r": 12, "t": 24, "b": 12},
     )
-    if equal_expiry_spacing:
-        figure.update_yaxes(
-            type="category",
-            categoryorder="array",
-            categoryarray=expiry_labels,
-        )
-    else:
-        figure.update_yaxes(
-            tickmode="array",
-            tickvals=iv_grid.index.to_numpy(dtype=float),
-            ticktext=expiry_labels,
-        )
+    figure.update_yaxes(
+        tickmode="array", tickvals=row_positions, ticktext=expiry_labels,
+    )
     return figure
 
 
@@ -349,18 +400,11 @@ def make_iv_surface_figure(
     """
     _require_columns(long_frame, _LONG_FRAME_COLUMNS, "long_frame")
 
-    iv_grid = (
-        long_frame.pivot(index="tau", columns="moneyness", values="iv")
-        .sort_index(axis=0)
-        .sort_index(axis=1)
-    )
-    strike_grid = (
-        long_frame.pivot(index="tau", columns="moneyness", values="strike")
-        .reindex(index=iv_grid.index, columns=iv_grid.columns)
-    )
+    long_frame, iv_grid, strike_grid, moneyness_grid = _strike_grids(long_frame)
     customdata, strike_hover, source_hover, value_type_hover = (
-        _heatmap_customdata(long_frame, iv_grid, strike_grid, iv_source)
+        _heatmap_customdata(long_frame, iv_grid, strike_grid, moneyness_grid, iv_source)
     )
+    moneyness_matrix = moneyness_grid.to_numpy(dtype=float)
     visible_taus = _spaced_tau_ticks(
         iv_grid.index, minimum_spacing_fraction=0.30 if compact_layout else 0.18
     )
@@ -371,7 +415,7 @@ def make_iv_surface_figure(
     for row_index, row in enumerate(customdata):
         text_row = []
         for column_index, cell in enumerate(row):
-            values = cell if customdata.ndim == 3 else [cell]
+            values = cell
             field = 1
             source_label = None
             source = None
@@ -380,7 +424,7 @@ def make_iv_surface_figure(
                 source = values[field]
                 field += 1
             text_row.append(_surface_hover_text(
-                maturity_text[row_index], iv_grid.columns[column_index],
+                maturity_text[row_index], moneyness_matrix[row_index, column_index],
                 values[0], iv_grid.iloc[row_index, column_index],
                 source_label=source_label, source=source,
                 value_type=values[field] if value_type_hover else None,
@@ -388,7 +432,7 @@ def make_iv_surface_figure(
             ))
         hover_text.append(text_row)
     trace = go.Surface(
-        x=iv_grid.columns.to_numpy(dtype=float),
+        x=moneyness_matrix,
         y=iv_grid.index.to_numpy(dtype=float),
         z=iv_grid.to_numpy(dtype=float),
         customdata=customdata,
@@ -487,7 +531,7 @@ def make_iv_surface_figure(
         "tickfont": {"size": 13},
     }
     moneyness_axis = (
-        (iv_grid.columns.min(), iv_grid.columns.max())
+        (np.nanmin(moneyness_matrix), np.nanmax(moneyness_matrix))
         if moneyness_range is None else moneyness_range
     )
     figure.update_layout(

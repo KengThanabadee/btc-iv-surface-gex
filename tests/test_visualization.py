@@ -20,6 +20,13 @@ from options_analytics.visualization import (
 )
 
 
+def _stack(figure, attribute):
+    """One array per Heatmap attribute, with the per-expiry traces as rows."""
+    return np.concatenate([
+        np.asarray(getattr(trace, attribute)) for trace in figure.data
+    ])
+
+
 def _long_frame():
     return surface_to_long_frame(
         np.array([[0.20, np.nan], [0.25, 0.30]]),
@@ -123,18 +130,23 @@ def test_chart_sources_follow_sorted_cells_and_selected_expiry():
             ["near_atm_put_only", "put", "near_atm_average"],
         ],
     ).sample(frac=1, random_state=7)
-    heatmap = make_iv_heatmap(frame).data[0]
-    assert heatmap.customdata.tolist() == [
-        [[90.0, "Put"], [100.0, "Call–Put average"], [110.0, "Put only (no Call IV)"]],
-        [[90.0, "No IV"], [100.0, "Call only (no Put IV)"], [110.0, "Call"]],
+    figure = make_iv_heatmap(frame)
+    assert _stack(figure, "customdata").tolist() == [
+        [[90.0, "Put", 0.9], [100.0, "Call–Put average", 1.0],
+         [110.0, "Put only (no Call IV)", 1.1]],
+        [[90.0, "No IV", 0.9], [100.0, "Call only (no Put IV)", 1.0],
+         [110.0, "Call", 1.1]],
     ]
-    assert np.isnan(heatmap.z[1, 0])
-    assert heatmap.z[0].tolist() == [0.4, 0.35, 0.3]
+    z = _stack(figure, "z")
+    assert np.isnan(z[1, 0])
+    assert z[0].tolist() == [0.4, 0.35, 0.3]
     smile = make_smile_figure(frame, selected_expiries=[0.5]).data[0]
-    assert smile.customdata.tolist() == heatmap.customdata[1].tolist()
+    assert smile.customdata.tolist() == [
+        cell[:2] for cell in figure.data[1].customdata[0].tolist()
+    ]
     assert np.isnan(smile.y[0])
     assert smile.y[1:].tolist() == [0.22, 0.2]
-    for trace in [heatmap, smile]:
+    for trace in [*figure.data, smile]:
         assert "IV from: %{customdata[1]}" in trace.hovertemplate
         assert "Strike: %{hovertext}" in trace.hovertemplate
         assert trace.connectgaps is False
@@ -458,14 +470,16 @@ def test_make_iv_heatmap_sorts_grid_keeps_nan_and_strike_hover():
     assert isinstance(figure, go.Figure)
     trace = figure.data[0]
     assert isinstance(trace, go.Heatmap)
-    assert trace.x.tolist() == [0.9, 1.1]
-    assert trace.y.tolist() == [0.25, 0.5]
-    assert np.asarray(trace.z).shape == (2, 2)
-    assert np.asarray(trace.z)[0].tolist() == [0.30, 0.25]
-    assert np.isnan(np.asarray(trace.z)[1, 0])
-    assert np.asarray(trace.z)[1, 1] == 0.20
-    assert np.asarray(trace.customdata).tolist() == [[90.0, 110.0], [90.0, 110.0]]
-    assert trace.connectgaps is False
+    assert [t.name for t in figure.data] == ["tau=0.25", "tau=0.5"]
+    z = _stack(figure, "z")
+    assert z.shape == (2, 2)
+    assert z[0].tolist() == [0.30, 0.25]
+    assert np.isnan(z[1, 0])
+    assert z[1, 1] == 0.20
+    custom = _stack(figure, "customdata")
+    assert custom[:, :, 0].tolist() == [[90.0, 110.0], [90.0, 110.0]]
+    np.testing.assert_allclose(custom[:, :, 1].astype(float), [[0.9, 1.1]] * 2)
+    assert all(t.connectgaps is False for t in figure.data)
     assert "Strike" in trace.hovertemplate
     assert figure.layout.xaxis.title.text == "K / S (log scale)"
     assert figure.layout.yaxis.title.text == "tau (years)"
@@ -488,20 +502,17 @@ def test_surface_heatmap_uses_equal_expiry_rows_and_value_type_hover():
 
     figure = make_iv_heatmap(frame, equal_expiry_spacing=True)
     trace = figure.data[0]
-    assert list(trace.y) == ["2026-06-01", "2026-09-01"]
+    assert [t.name for t in figure.data] == ["2026-06-01", "2026-09-01"]
+    assert list(figure.layout.yaxis.ticktext) == ["2026-06-01", "2026-09-01"]
     assert figure.layout.yaxis.title.text == "Expiry (UTC)"
-    assert figure.layout.yaxis.type == "category"
-    assert list(figure.layout.yaxis.categoryarray) == [
-        "2026-06-01", "2026-09-01"
-    ]
     assert np.asarray(trace.z)[0].tolist() == pytest.approx([0.30, 0.40, 0.50])
     assert trace.customdata[0][1].tolist() == [
-        100.0, "2D linear total variance", "Interpolated"
+        100.0, "2D linear total variance", "Interpolated", 1.0
     ]
     assert "Surface value: %{customdata[2]}" in trace.hovertemplate
     assert "Value source: %{customdata[1]}" in trace.hovertemplate
     surface = make_iv_surface_figure(frame).data[0]
-    assert surface.customdata.tolist() == trace.customdata.tolist()
+    assert surface.customdata.tolist() == _stack(figure, "customdata").tolist()
     assert surface.hovertemplate is None
     assert surface.hoverinfo == "text"
     assert "Value source: 2D linear total variance" in surface.text[0][1]
@@ -509,7 +520,7 @@ def test_surface_heatmap_uses_equal_expiry_rows_and_value_type_hover():
     assert frame.loc[frame["surface_value_type"].eq("Interpolated"), "source"].tolist() == [
         "missing"
     ]
-    assert trace.customdata[0][0].tolist() == [90.0, "Put", "Observed"]
+    assert trace.customdata[0][0].tolist() == [90.0, "Put", "Observed", 0.9]
 
     observed_frame = frame.copy()
     observed_frame["iv"] = observed_frame["observed_iv"]
@@ -518,7 +529,7 @@ def test_surface_heatmap_uses_equal_expiry_rows_and_value_type_hover():
     )
     observed_heatmap = make_iv_heatmap(observed_frame).data[0]
     assert observed_heatmap.customdata[0][1].tolist() == [
-        100.0, "No IV", "Missing"
+        100.0, "No IV", "Missing", 1.0
     ]
 
 
@@ -530,7 +541,7 @@ def test_3d_surface_uses_same_values_and_true_tau_axis_as_heatmap():
             expiry_datetimes=["2026-06-01", "2026-09-01"],
         )
     )
-    heatmap = make_iv_heatmap(frame, equal_expiry_spacing=True).data[0]
+    heatmap = make_iv_heatmap(frame, equal_expiry_spacing=True)
     surface = make_iv_surface_figure(frame)
     compact = make_iv_surface_figure(frame, compact_layout=True)
     np.testing.assert_allclose(compact.data[0].z, surface.data[0].z, equal_nan=True)
@@ -543,7 +554,7 @@ def test_3d_surface_uses_same_values_and_true_tau_axis_as_heatmap():
     assert isinstance(trace, go.Surface)
     assert isinstance(observed, go.Scatter3d)
     assert trace.y.tolist() == [0.25, 0.5]
-    assert np.asarray(trace.z).tolist() == np.asarray(heatmap.z).tolist()
+    assert np.asarray(trace.z).tolist() == _stack(heatmap, "z").tolist()
     assert trace.connectgaps is False
     assert list(surface.layout.scene.yaxis.ticktext) == [
         "2026<br>06-01", "2026<br>09-01"
@@ -611,7 +622,7 @@ def test_exchange_mark_cells_are_labelled_deribit_mark():
     )
 
     heatmap = make_iv_heatmap(frame, iv_source="Exchange mark").data[0]
-    assert heatmap.customdata[0][0].tolist() == [90.0, "Put", "Deribit mark"]
+    assert heatmap.customdata[0][0].tolist() == [90.0, "Put", "Deribit mark", 0.9]
     surface, markers = make_iv_surface_figure(frame, iv_source="Exchange mark").data
     assert markers.name == "Deribit mark IV"
     assert "Surface value: Deribit mark" in markers.text[0]
@@ -733,10 +744,9 @@ def test_figures_use_date_labels_and_tau_fallback_without_moving_coordinates():
 
     heatmap = make_iv_heatmap(long_frame)
     heatmap_trace = heatmap.data[0]
-    assert heatmap_trace.y.tolist() == [0.25, 0.5]
     assert list(heatmap.layout.yaxis.tickvals) == [0.25, 0.5]
     assert list(heatmap.layout.yaxis.ticktext) == ["tau=0.25", "2026-07-01"]
-    assert np.isnan(np.asarray(heatmap_trace.z)[1, 0])
+    assert np.isnan(_stack(heatmap, "z")[1, 0])
     assert heatmap_trace.connectgaps is False
 
     smiles = make_smile_figure(long_frame)
@@ -775,10 +785,11 @@ def test_all_views_share_source_expiry_and_frozen_maturity_hover():
         'Expiry (UTC): 2027-03-26<br>Time to expiry: 182.50 days',
     ]
     for categorical in [False, True]:
-        trace = make_iv_heatmap(frame, equal_expiry_spacing=categorical).data[0]
-        assert np.asarray(trace.text).shape == (2, 3)
-        assert trace.text[:, 0].tolist() == expected
-        assert '%{text}' in trace.hovertemplate
+        figure = make_iv_heatmap(frame, equal_expiry_spacing=categorical)
+        text = _stack(figure, "text")
+        assert text.shape == (2, 3)
+        assert text[:, 0].tolist() == expected
+        assert all('%{text}' in trace.hovertemplate for trace in figure.data)
     surface = make_iv_surface_figure(frame)
     for index, maturity in enumerate(expected):
         assert all(text.startswith(maturity + '<br>') for text in surface.data[0].text[index])
@@ -802,11 +813,13 @@ def test_surface_mesh_and_observed_markers_share_identical_hover_for_same_quote(
         source_grid=[['put', 'missing', 'call'], ['put', 'near_atm_average', 'call']],
     )).sample(frac=1, random_state=6)
     surface, markers = make_iv_surface_figure(frame).data
-    taus, moneyness = list(surface.y), list(surface.x)
+    taus, moneyness = list(surface.y), np.asarray(surface.x)
     for x, tau, text, lifted_iv, custom in zip(
         markers.x, markers.y, markers.text, markers.z, markers.customdata,
     ):
-        assert text == surface.text[taus.index(tau)][moneyness.index(x)]
+        assert text == surface.text[taus.index(tau)][
+            list(moneyness[taus.index(tau)]).index(x)
+        ]
         assert f'IV: {float(custom[2]):.2%}' in text
         assert lifted_iv > float(custom[2])
     assert 'Surface value: Interpolated' in surface.text[0][1]
@@ -824,14 +837,14 @@ def test_all_chart_strike_labels_preserve_fractions_and_numeric_data(with_source
     ).sample(frac=1, random_state=9)
     original = frame.copy(deep=True)
     labels = ["$82,000", "$82,000.25"]
-    heatmap = make_iv_heatmap(frame).data[0]
-    assert np.asarray(heatmap.hovertext).tolist() == [labels, labels]
-    assert json.loads(heatmap.to_json())["hovertext"] == [labels, labels]
-    strikes = np.asarray(heatmap.customdata)
-    if with_source:
-        strikes = strikes[:, :, 0]
+    figure = make_iv_heatmap(frame)
+    assert _stack(figure, "hovertext").tolist() == [labels, labels]
+    assert [json.loads(t.to_json())["hovertext"] for t in figure.data] == [
+        [labels], [labels]
+    ]
+    strikes = _stack(figure, "customdata")[:, :, 0]
     np.testing.assert_array_equal(strikes.astype(float), [[82000, 82000.25]] * 2)
-    assert "Strike: %{hovertext}" in heatmap.hovertemplate
+    assert "Strike: %{hovertext}" in figure.data[0].hovertemplate
     for trace in make_smile_figure(frame).data:
         assert list(trace.hovertext) == labels
         assert "Strike: %{hovertext}" in trace.hovertemplate
@@ -852,7 +865,7 @@ def test_all_chart_strike_labels_preserve_fractions_and_numeric_data(with_source
     assert "Strike: %{hovertext}" in atm.hovertemplate
     np.testing.assert_array_equal(np.asarray(atm.customdata)[:, 0].astype(float),
                                   [82000, 82000.25])
-    assert np.isnan(heatmap.z[1, 0])
+    assert np.isnan(_stack(figure, "z")[1, 0])
     pd.testing.assert_frame_equal(frame, original)
 
 
@@ -871,8 +884,8 @@ def test_iv_hovers_use_reader_words():
         "Put only (no Call IV)", "Call only (no Put IV)", "No IV",
     ]
     assert smile.text[0] == "Expiry (UTC): 2026-12-25<br>Time to expiry: 91.25 days"
-    heatmap = make_iv_heatmap(frame).data[0]
-    assert heatmap.customdata[1, :, 1].tolist() == [
+    heatmap = _stack(make_iv_heatmap(frame), "customdata")
+    assert heatmap[1, :, 1].tolist() == [
         "Put", "Call–Put average", "Call only (no Put IV)",
     ]
     surface = make_iv_surface_figure(frame).data[0]
@@ -943,8 +956,9 @@ def test_heatmap_draws_moneyness_on_a_log_axis_with_ks_ticks():
     assert xaxis.title.text == "K / S (log scale)"
     assert list(xaxis.tickvals) == pytest.approx([0.5, 2 / 3, 0.8, 1, 1.25, 1.5, 2])
     assert list(xaxis.ticktext) == ["0.5", "0.67", "0.8", "1", "1.25", "1.5", "2"]
-    assert figure.data[0].x.tolist() == [0.5, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0]
-    assert "K / S: %{x:.4f}" in figure.data[0].hovertemplate
+    centres = _stack(figure, "customdata")[:, :, -1].astype(float)
+    assert centres[0].tolist() == [0.5, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0]
+    assert "K / S: %{customdata[1]:.4f}" in figure.data[0].hovertemplate
     assert "Strike" in figure.data[0].hovertemplate
 
 
@@ -961,7 +975,9 @@ def test_3d_surface_draws_moneyness_on_a_log_axis_with_ks_ticks():
             [0.5, 2 / 3, 0.8, 1, 1.25, 1.5, 2]
         )
         assert list(xaxis.ticktext) == ["0.5", "0.67", "0.8", "1", "1.25", "1.5", "2"]
-        assert figure.data[0].x.tolist() == [0.5, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0]
+        assert np.asarray(figure.data[0].x)[0].tolist() == [
+            0.5, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0
+        ]
         assert figure.data[1].x.tolist() == frame["moneyness"].tolist()
         assert "K / S: 0.5000" in figure.data[0].text[0][0]
         assert "Strike: $50" in figure.data[0].text[0][0]
@@ -1041,3 +1057,75 @@ def test_heatmap_and_3d_span_a_range_wider_than_their_cells_with_its_ticks():
     assert list(scene.range) == pytest.approx(wide)
     labels = ["0.5", "0.67", "0.8", "1", "1.25", "1.5", "2"]
     assert list(heatmap.ticktext) == list(scene.ticktext) == labels
+
+
+def _ragged_frame():
+    """Two expiries whose same strikes sit at different moneyness, as a later
+    forward basis will produce; the frame still carries only strike and
+    moneyness."""
+    frame = surface_to_long_frame(
+        [[0.30, 0.25, 0.28], [0.35, 0.33, np.nan]],
+        [0.25, 0.5], [90, 100, 110], 100,
+    )
+    forward = frame["tau"].map({0.25: 100.0, 0.5: 104.0})
+    frame["moneyness"] = frame["strike"] / forward
+    return frame
+
+
+@pytest.mark.parametrize("equal_spacing", [False, True])
+def test_heatmap_draws_one_trace_per_expiry_on_one_colour_axis(equal_spacing):
+    figure = make_iv_heatmap(_ragged_frame(), equal_expiry_spacing=equal_spacing)
+
+    assert len(figure.data) == 2
+    assert {trace.coloraxis for trace in figure.data} == {"coloraxis"}
+    assert all(trace.showscale is not True for trace in figure.data)
+    assert figure.layout.coloraxis.colorbar.title.text == "IV"
+    for trace, forward in zip(figure.data, [100.0, 104.0]):
+        assert np.asarray(trace.z).shape == (1, 3)
+        edges = np.asarray(trace.x, dtype=float)
+        centres = np.asarray(trace.customdata)[0, :, -1].astype(float)
+        np.testing.assert_allclose(centres, np.array([90, 100, 110]) / forward)
+        assert len(edges) == 4
+        # Inner edges sit at log midpoints between neighbouring centres.
+        assert edges[0] < centres[0] and edges[-1] > centres[-1]
+        np.testing.assert_allclose(edges[1:-1], np.sqrt(centres[:-1] * centres[1:]))
+        assert len(trace.y) == 2
+        assert "K / S: %{customdata[" in trace.hovertemplate
+        assert "%{x" not in trace.hovertemplate
+
+
+def test_heatmap_row_edges_are_tau_midpoints_or_integer_positions():
+    taus = make_iv_heatmap(_ragged_frame())
+    np.testing.assert_allclose(taus.data[0].y, [0.125, 0.375])
+    np.testing.assert_allclose(taus.data[1].y, [0.375, 0.625])
+    assert list(taus.layout.yaxis.tickvals) == [0.25, 0.5]
+
+    equal = make_iv_heatmap(_ragged_frame(), equal_expiry_spacing=True)
+    np.testing.assert_allclose(equal.data[0].y, [-0.5, 0.5])
+    np.testing.assert_allclose(equal.data[1].y, [0.5, 1.5])
+    assert equal.layout.yaxis.type != "category"
+    assert list(equal.layout.yaxis.tickvals) == [0, 1]
+    assert len(equal.layout.yaxis.ticktext) == 2
+
+
+def test_3d_surface_x_is_a_per_cell_moneyness_matrix():
+    figure = make_iv_surface_figure(_ragged_frame())
+    surface, markers = figure.data
+    x = np.asarray(surface.x, dtype=float)
+
+    assert x.shape == (2, 3) and np.isfinite(x).all()
+    np.testing.assert_allclose(x[0], np.array([90, 100, 110]) / 100.0)
+    np.testing.assert_allclose(x[1], np.array([90, 100, 110]) / 104.0)
+    expected = sorted(x[0].tolist() + x[1][:2].tolist())
+    assert sorted(np.asarray(markers.x, dtype=float).tolist()) == pytest.approx(
+        expected
+    )
+
+
+def test_a_cell_missing_from_a_row_keeps_its_own_moneyness_position():
+    frame = _ragged_frame()
+    frame = frame[~((frame["tau"] == 0.5) & (frame["strike"] == 110))]
+    x = np.asarray(make_iv_surface_figure(frame).data[0].x, dtype=float)
+
+    assert np.isfinite(x).all()
+    assert x[1, 2] == pytest.approx(110 / 104.0)

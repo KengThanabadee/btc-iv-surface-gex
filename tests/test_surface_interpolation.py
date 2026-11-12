@@ -167,18 +167,20 @@ def test_2d_shows_correct_method_in_both_figures(with_source):
     frame = interpolate_surface_2d(_frame())
     if not with_source:
         frame = frame.drop(columns="source")
-    heatmap = make_iv_heatmap(frame).data[0]
+    figure = make_iv_heatmap(frame)
+    heatmap = np.concatenate([t.z for t in figure.data])
+    custom = np.concatenate([t.customdata for t in figure.data])
     surface = make_iv_surface_figure(frame)
-    np.testing.assert_allclose(heatmap.z, surface.data[0].z)
-    assert heatmap.customdata[1][1].tolist() == [
-        100., "2D linear total variance", "Interpolated"
+    np.testing.assert_allclose(heatmap, surface.data[0].z)
+    assert custom[1][1].tolist() == [
+        100., "2D linear total variance", "Interpolated", 1.0
     ]
-    assert surface.data[0].customdata.tolist() == heatmap.customdata.tolist()
-    assert heatmap.customdata[0][0].tolist() == [
-        90., "Put" if with_source else "Observed IV", "Observed"
+    assert surface.data[0].customdata.tolist() == custom.tolist()
+    assert custom[0][0].tolist() == [
+        90., "Put" if with_source else "Observed IV", "Observed", 0.9
     ]
     assert len(surface.data[1].x) == 4
-    assert heatmap.connectgaps is False
+    assert all(t.connectgaps is False for t in figure.data)
     assert surface.data[0].connectgaps is False
 
 

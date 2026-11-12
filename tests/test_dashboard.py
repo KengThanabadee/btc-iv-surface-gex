@@ -95,11 +95,10 @@ def test_iv_charts_open_on_exchange_mark_and_switch_to_quote_midpoint(monkeypatc
 
 
 def _heatmap_cells(figure):
-    (trace,) = figure.data
     return {
-        (y, round(float(x), 9)): value
-        for y, row in zip(trace.y, trace.z)
-        for x, value in zip(trace.x, row)
+        (trace.name, round(float(x), 9)): value
+        for trace in figure.data
+        for x, value in zip(trace.customdata[0][:, -1], trace.z[0])
     }
 
 
@@ -466,7 +465,9 @@ def test_all_views_follow_the_raw_deribit_chain(monkeypatch):
     assert not app.exception
     assert "make_iv_heatmap" not in figures
     mesh = figures["make_iv_surface_figure"].data[0]
-    np.testing.assert_allclose(mesh.z, heatmap.data[0].z, equal_nan=True)
+    np.testing.assert_allclose(
+        mesh.z, np.concatenate([t.z for t in heatmap.data]), equal_nan=True
+    )
     atm_before = figures["make_atm_term_structure_figure"].to_json()
     for box in smile_boxes(app):
         box.uncheck()
