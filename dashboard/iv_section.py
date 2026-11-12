@@ -90,6 +90,7 @@ def iv_section(chain, snapshot_id, sidebar):
         _iv_method_notes(frame, iv_source)
     if not np.isfinite(frame["iv"]).any():
         st.warning("No IV solves succeeded for this snapshot.")
+    _no_forward_note(frame)
 
     surface_tab, smile_tab, atm_tab = st.tabs(
         ["IV surface", "IV smiles", "ATM term structure"]
@@ -100,6 +101,17 @@ def iv_section(chain, snapshot_id, sidebar):
         smile_view.smile_view(frame, snapshot_id, iv_source)
     with atm_tab:
         term_structure_view.term_structure_view(frame, iv_source)
+
+
+def _no_forward_note(frame):
+    """Name the expiries whose contracts report no forward, above the IV charts."""
+    missing = frame.loc[frame["forward_price"].isna()].drop_duplicates("tau")
+    if missing.empty:
+        return
+    labels = ", ".join(
+        missing["expiry_datetime"].dt.strftime("%Y-%m-%d").fillna("unknown expiry")
+    )
+    st.info(f"No forward reported for {labels}; left off the moneyness charts.")
 
 
 def _iv_method_notes(frame, iv_source):

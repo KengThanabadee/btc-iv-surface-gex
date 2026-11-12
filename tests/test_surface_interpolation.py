@@ -5,6 +5,8 @@ import pytest
 from options_analytics.surface_transforms import (
     interpolate_surface_2d,
     moneyness_range_slice,
+    moneyness_range_surface,
+    resolve_moneyness_range,
     observed_surface_frame,
     surface_to_long_frame,
 )
@@ -17,6 +19,7 @@ def _frame():
         expiry_datetimes=["2026-06-01", "2026-07-01", "2026-08-01"],
         source_grid=[["put", "missing", "call"], ["missing"] * 3,
                      ["put", "missing", "call"]],
+        forward_prices=[100] * 3,
     )
     # Affine total variance has an exact, unambiguous interpolated value.
     finite = frame.iv.notna()
@@ -72,6 +75,7 @@ def test_2d_preserves_duplicate_row_labels_and_shuffled_order():
 
 def test_2d_leaves_outside_convex_hull_missing():
     extra = pd.DataFrame({"tau": [.05, .4, .2, .2], "strike": [100, 100, 80, 120],
+                          "forward_price": [100.] * 4,
                           "moneyness": [1., 1., .8, 1.2], "iv": [np.nan] * 4})
     frame = pd.concat([_frame(), extra], ignore_index=True)
     result = interpolate_surface_2d(frame)
@@ -82,7 +86,7 @@ def test_2d_leaves_outside_convex_hull_missing():
 def _plane_frame(strikes):
     taus = [.1, .3]
     grid = np.full((2, len(strikes)), np.nan)
-    frame = surface_to_long_frame(grid, taus, strikes, 100)
+    frame = surface_to_long_frame(grid, taus, strikes, 100, forward_prices=[100] * len(taus))
     frame["iv"] = np.sqrt(
         (.02 + .01 * frame.moneyness + .03 * frame.tau) / frame.tau
     )
@@ -192,7 +196,75 @@ def test_2d_gap_between_strikes_of_one_expiry_borrows_from_that_expiry():
     grid = np.full((4, 5), .3)
     grid[1] = .5
     grid[1, 2] = np.nan
-    result = interpolate_surface_2d(surface_to_long_frame(grid, taus, strikes, 100))
+    result = interpolate_surface_2d(surface_to_long_frame(grid, taus, strikes, 100, forward_prices=[100] * len(taus)))
     gap = result.tau.eq(.06) & result.moneyness.eq(1.)
     assert result.loc[gap, "surface_value_type"].item() == "Interpolated"
     assert result.loc[gap, "iv"].item() == pytest.approx(.5)
+
+
+def test_fill_interpolates_on_each_expiry_k_over_f():
+    # The same plane in K/F: forwards differ by expiry, so strike 100 sits at
+    # K/F 1.0 on the first expiry and 0.8 on the last.
+    frame = surface_to_long_frame(
+        np.full((3, 3), np.nan), [.1, .2, .3], [80, 100, 120], 100,
+        forward_prices=[100, 110, 125],
+    )
+    plane = np.sqrt((.02 + .01 * frame.moneyness + .03 * frame.tau) / frame.tau)
+    frame["iv"] = plane
+    frame.loc[(frame.tau == .2) & (frame.strike == 100), "iv"] = np.nan
+    result = interpolate_surface_2d(frame)
+    gap = (result.tau == .2) & (result.strike == 100)
+    assert result.loc[gap, "moneyness"].item() == pytest.approx(100 / 110)
+    assert result.loc[gap, "surface_value_type"].item() == "Interpolated"
+    np.testing.assert_allclose(result.iv, plane)
+
+
+def test_an_expiry_without_a_forward_is_carried_but_left_out_of_fill_and_ranges():
+    grid = [[.3, np.nan, .5], [.9, np.nan, .9], [.4, np.nan, .6]]
+    with_forward = surface_to_long_frame(
+        np.delete(grid, 1, axis=0), [.1, .3], [90, 100, 110], 100,
+        forward_prices=[100, 100],
+    )
+    frame = surface_to_long_frame(
+        grid, [.1, .2, .3], [90, 100, 110], 100, forward_prices=[100, np.nan, 100],
+    )
+    result = interpolate_surface_2d(frame)
+    no_forward = result[result.tau == .2]
+    assert len(no_forward) == 3
+    assert no_forward.surface_value_type.tolist() == ["Observed", "Missing", "Observed"]
+    np.testing.assert_array_equal(no_forward.iv, [.9, np.nan, .9])
+    # Its IV supports nothing: the other expiries fill as if it were absent.
+    expected = interpolate_surface_2d(with_forward)
+    np.testing.assert_array_equal(
+        result[result.tau != .2].iv.to_numpy(), expected.iv.to_numpy()
+    )
+    for name in ["Core", "Wide", "All listed"]:
+        sliced, bounds = moneyness_range_surface(frame, name)
+        assert not sliced.tau.eq(.2).any()
+        assert np.isfinite(bounds).all()
+
+
+def test_core_keeps_cells_at_exactly_0_8_and_1_2_in_k_over_f():
+    frame = surface_to_long_frame(
+        np.full((1, 5), .5), [.5], [90, 100, 125, 150, 160], 100,
+        forward_prices=[125],
+    )
+    core, bounds = moneyness_range_surface(frame, "Core")
+    assert bounds == (.8, 1.2)
+    assert core.strike.tolist() == [100, 125, 150]
+
+
+def test_all_listed_spans_the_k_over_f_of_listed_cells_only():
+    frame = surface_to_long_frame(
+        [[.3, .4, np.nan], [np.nan, .4, .5]], [.1, .9], [50, 100, 200], 100,
+        forward_prices=[100, 125],
+    )
+    # The grid corners (50 on the long expiry, 200 on the short one) are not
+    # listed; a listed contract without IV still counts.
+    frame["listed"] = [True, True, False, False, True, True]
+    frame.loc[4, "iv"] = np.nan
+    assert resolve_moneyness_range("All listed", frame) == (.5, 1.6)
+    # A frame that does not say which cells are listed spans the whole grid.
+    assert resolve_moneyness_range("All listed", frame.drop(columns="listed")) == (
+        .4, 2.
+    )

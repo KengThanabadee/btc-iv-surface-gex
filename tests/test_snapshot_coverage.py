@@ -1,7 +1,7 @@
 """The coverage script, run as a command on the frozen snapshot.
 
-AGENTS.md makes it the source of strike-coverage facts, so its blank-cell
-counts are pinned to the log-moneyness-surface spec table.
+AGENTS.md makes it the source of strike-coverage facts, so its cell counts
+are pinned, as recomputed on the frozen snapshot with moneyness K / F.
 """
 import re
 import subprocess
@@ -22,20 +22,20 @@ def _run(*args):
 @pytest.mark.parametrize(
     "range_args, source, bounds, blank, total",
     [
-        (["Core"], "Exchange mark", "0.80–1.20", 6, 504),
-        (["Wide"], "Exchange mark", "0.50–2.00", 155, 936),
-        (["All listed"], "Exchange mark", "0.24–3.04", 263, 1092),
-        (["Core"], "Quote midpoint", "0.80–1.20", 67, 504),
-        (["Wide"], "Quote midpoint", "0.50–2.00", 257, 936),
-        (["All listed"], "Quote midpoint", "0.24–3.04", 369, 1092),
-        (["0.5", "2.0"], "Exchange mark", "0.50–2.00", 155, 936),
+        (["Core"], "Exchange mark", "0.80–1.20", 6, 503),
+        (["Wide"], "Exchange mark", "0.50–2.00", 158, 938),
+        (["All listed"], "Exchange mark", "0.24–3.01", 257, 1081),
+        (["Core"], "Quote midpoint", "0.80–1.20", 67, 503),
+        (["Wide"], "Quote midpoint", "0.50–2.00", 258, 938),
+        (["All listed"], "Quote midpoint", "0.24–3.01", 360, 1081),
+        (["0.5", "2.0"], "Exchange mark", "0.50–2.00", 158, 938),
     ],
 )
 def test_surface_blank_counts_match_the_dashboard(range_args, source, bounds, blank, total):
     result = _run("--range", *range_args, "--source", source)
 
     assert result.returncode == 0, result.stderr
-    header = re.search(r"Surface cells by expiry, (.+), K / S (\S+) · (\d+) of (\d+)", result.stdout)
+    header = re.search(r"Surface cells by expiry, (.+), K / F (\S+) · (\d+) of (\d+)", result.stdout)
     assert header.groups() == (source, bounds, str(blank), str(total))
 
 

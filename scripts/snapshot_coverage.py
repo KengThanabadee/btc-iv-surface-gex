@@ -1,4 +1,4 @@
-"""Print strike coverage and quote quality of a Deribit snapshot by K / S.
+"""Print strike coverage and quote quality of a Deribit snapshot by K / F.
 
     python scripts/snapshot_coverage.py [snapshot.json] [--range Wide]
         [--source "Quote midpoint"]
@@ -6,12 +6,13 @@
 Two tables, both on the OTM side the Combined IV wings use (puts below spot,
 calls at or above it):
 
-- by K / S bucket: listed contracts, two-sided quotes, Quote midpoint solves,
-  Exchange mark IVs, median relative spread, open interest and expiries;
-- by expiry: the listed K / S span, and observed, interpolated and blank cells
-  of the 2D surface over ``--range``, as the dashboard draws it: ``--range``
-  takes a range name (Core, Wide, All listed) or LOW HIGH bounds, and
-  ``--source`` the IV source (default Exchange mark).
+- by K / F bucket, F the expiry's forward: listed contracts, two-sided
+  quotes, Quote midpoint solves, Exchange mark IVs, median relative spread,
+  open interest and expiries;
+- by expiry: the forward, the listed K / F span, and observed, interpolated
+  and blank cells of the 2D surface over ``--range``, as the dashboard draws
+  it: ``--range`` takes a range name (Core, Wide, All listed) or LOW HIGH
+  bounds, and ``--source`` the IV source (default Exchange mark).
 
 Defaults to the frozen snapshot in data/.
 """
@@ -39,11 +40,11 @@ BUCKETS = [0, 0.3, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.5, 2.0, 3.0, n
 
 
 def otm_contracts(chain):
-    moneyness = chain["strike"] / chain["index_price"]
-    otm = ((moneyness < 1) & chain["flag"].eq("put")) | (
-        (moneyness >= 1) & chain["flag"].eq("call")
+    above_spot = chain["strike"] >= chain["index_price"]
+    otm = (~above_spot & chain["flag"].eq("put")) | (
+        above_spot & chain["flag"].eq("call")
     )
-    frame = chain.assign(moneyness=moneyness)
+    frame = chain.assign(moneyness=chain["strike"] / chain["forward_price"])
     frame["quote_iv"] = iv_source.contract_iv(chain, "Quote midpoint").to_numpy()
     frame["mark"] = iv_source.contract_iv(chain, "Exchange mark").to_numpy()
     return frame[otm]
@@ -66,7 +67,7 @@ def by_bucket(frame):
         expiries=("tau", "nunique"),
     )
     table["median_spread"] = table["median_spread"].map("{:.0%}".format)
-    table.index.name = "K / S"
+    table.index.name = "K / F"
     return table
 
 
@@ -92,6 +93,7 @@ def by_expiry(chain, frame, moneyness_range, source):
     cells = surface.groupby("tau")["surface_value_type"].value_counts().unstack(fill_value=0)
     span = frame.groupby("tau").agg(
         expiry=("expiry_dt", "first"),
+        forward=("forward_price", "first"),
         listed_low=("moneyness", "min"),
         listed_high=("moneyness", "max"),
     )
@@ -125,7 +127,7 @@ def main():
     parser.add_argument(
         "--range", nargs="+", default=["Core"], metavar="RANGE",
         help=(
-            "K / S range of the surface cell counts: Core, Wide, All listed, "
+            "K / F range of the surface cell counts: Core, Wide, All listed, "
             "or LOW HIGH (default: Core)"
         ),
     )
@@ -140,12 +142,12 @@ def main():
         parser.error(str(exc))
     chain = deribit.parse_deribit_snapshot(deribit.load_deribit_snapshot(args.snapshot))
     frame = otm_contracts(chain)
-    print(f"Index {chain['index_price'].iloc[0]:,.2f} · OTM contracts by K / S\n")
+    print(f"Index {chain['index_price'].iloc[0]:,.2f} · OTM contracts by K / F\n")
     print(by_bucket(frame).to_string())
     cells = by_expiry(chain, frame, moneyness_range, args.source)
     low, high = cells.bounds
     print(
-        f"\nSurface cells by expiry, {args.source}, K / S {low:.2f}–{high:.2f} "
+        f"\nSurface cells by expiry, {args.source}, K / F {low:.2f}–{high:.2f} "
         f"· {cells.blank} of {cells.total} cells blank "
         f"({cells.blank / cells.total:.0%})\n"
     )

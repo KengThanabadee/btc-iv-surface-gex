@@ -81,6 +81,7 @@ def test_iv_charts_open_on_exchange_mark_and_switch_to_quote_midpoint(monkeypatc
         expected = build_iv_source_surface(chain, source)
         atm = atm_term_structure_frame(surface_to_long_frame(
             expected.iv_surface, expected.expiries, expected.strikes, expected.spot_price,
+            forward_prices=expected.forward_prices,
         ))
         (trace,) = _line_traces(figures["make_atm_term_structure_figure"])
         np.testing.assert_allclose(trace.y, atm["iv"], equal_nan=True)
@@ -107,7 +108,12 @@ def test_switching_moneyness_range_keeps_each_cell_value(monkeypatch):
     app = _app()
     control = app.segmented_control(key="moneyness_range")
     control.set_value("Core").run()
-    core = _heatmap_cells(figures["make_iv_heatmap"])
+    # A row also shows blank cells just outside Core at strikes that sit
+    # inside it on another expiry; the range's own cells are compared.
+    core = {
+        cell: value for cell, value in _heatmap_cells(figures["make_iv_heatmap"]).items()
+        if 0.8 <= cell[1] <= 1.2
+    }
     for wider in ["Wide", "All listed"]:
         control.set_value(wider).run()
         assert not app.exception
@@ -123,9 +129,9 @@ def test_switching_moneyness_range_keeps_each_cell_value(monkeypatch):
     [
         ("Core", (0.8, 1.2), ["0.8", "0.9", "1", "1.1", "1.2"]),
         ("Wide", (0.5, 2.0), ["0.5", "0.67", "0.8", "1", "1.25", "1.5", "2"]),
-        # The frozen snapshot lists K/S 0.243 to 3.040.
+        # The frozen snapshot lists K/F 0.2405 to 3.0063.
         (
-            "All listed", (0.243, 3.040),
+            "All listed", (0.2405, 3.0063),
             ["0.25", "0.33", "0.5", "0.67", "0.8", "1", "1.25", "1.5", "2", "3"],
         ),
     ],
@@ -156,13 +162,13 @@ def test_moneyness_range_offers_core_wide_and_all_listed_and_opens_on_wide():
     control = app.segmented_control(key="moneyness_range")
     assert list(control.options) == ["Core (0.8–1.2)", "Wide (0.5–2.0)", "All listed"]
     assert control.value == "Wide"
-    assert any("K / S: 0.50–2.00." in caption.value for caption in app.caption)
+    assert any("K / F: 0.50–2.00." in caption.value for caption in app.caption)
 
     control.set_value("All listed").run()
     assert not app.exception
-    assert any("K / S: 0.24–3.04." in caption.value for caption in app.caption)
+    assert any("K / F: 0.24–3.01." in caption.value for caption in app.caption)
     control.set_value("Core").run()
-    assert any("K / S: 0.80–1.20." in caption.value for caption in app.caption)
+    assert any("K / F: 0.80–1.20." in caption.value for caption in app.caption)
 
 
 def _patch_iv_build(monkeypatch, adjust=lambda result: result):
@@ -179,6 +185,33 @@ def _patch_iv_build(monkeypatch, adjust=lambda result: result):
 
 def _mark_result():
     return iv_source.build_iv_source_surface(_chain(), "Exchange mark")
+
+
+def test_an_expiry_without_a_forward_is_named_and_left_off_the_moneyness_charts(
+    monkeypatch,
+):
+    from dataclasses import replace
+
+    def drop_second_forward(result):
+        forwards = list(result.forward_prices)
+        forwards[1] = np.nan
+        return replace(result, forward_prices=forwards)
+
+    _patch_iv_build(monkeypatch, drop_second_forward)
+    figures = _record_figures(monkeypatch, ["make_iv_heatmap", "make_smile_figure"])
+    app = _app()
+    assert not app.exception and not app.error
+    notes = [info.value for info in app.info if "No forward" in info.value]
+    assert notes == [
+        "No forward reported for 2026-10-17; left off the moneyness charts."
+    ]
+    labels = [box.label for box in smile_boxes(app)]
+    assert "2026-10-17" not in labels and len(labels) == 11
+    assert "2026-10-17" not in [trace.name for trace in figures["make_iv_heatmap"].data]
+    assert len(figures["make_iv_heatmap"].data) == 11
+    assert all(
+        trace.name != "2026-10-17" for trace in _line_traces(figures["make_smile_figure"])
+    )
 
 
 def test_dashboard_opens_on_exchange_mark_without_rate_inputs(monkeypatch):
@@ -201,7 +234,7 @@ def test_dashboard_opens_on_exchange_mark_without_rate_inputs(monkeypatch):
     assert app.segmented_control(key="heatmap_view").options == ["Surface", "Deribit mark"]
     assert [tab.label for tab in app.tabs] == ["IV surface", "IV smiles", "ATM term structure"]
     assert any(
-        "436 Deribit mark · 345 interpolated · 155 blank" in caption.value
+        "438 Deribit mark · 342 interpolated · 158 blank" in caption.value
         for caption in app.caption
     )
     assert any("Deribit BTC · Frozen snapshot:" in caption.value for caption in app.caption)
@@ -210,14 +243,14 @@ def test_dashboard_opens_on_exchange_mark_without_rate_inputs(monkeypatch):
     assert not app.exception
     assert app.segmented_control(key="heatmap_view").value == "Observed"
     assert any(
-        "436 Deribit mark · 0 interpolated · 500 blank" in caption.value
+        "438 Deribit mark · 0 interpolated · 500 blank" in caption.value
         for caption in app.caption
     )
 
     app.segmented_control(key="moneyness_range").set_value("All listed").run()
     assert not app.exception
     assert any(
-        "468 Deribit mark · 0 interpolated · 624 blank" in caption.value
+        "468 Deribit mark · 0 interpolated · 613 blank" in caption.value
         for caption in app.caption
     )
 
@@ -226,7 +259,7 @@ def test_dashboard_opens_on_exchange_mark_without_rate_inputs(monkeypatch):
     assert len(app.get("plotly_chart")) == 5
     assert not [c for c in app.segmented_control if c.key == "heatmap_view"]
     assert any(
-        "468 Deribit mark · 361 interpolated · 263 blank" in caption.value
+        "468 Deribit mark · 356 interpolated · 257 blank" in caption.value
         for caption in app.caption
     )
 
@@ -283,7 +316,9 @@ def test_smile_selection_preserves_observations_and_other_views(monkeypatch):
     row = result.expiries.index(selected)
     order = np.argsort(result.strikes)
     np.testing.assert_allclose(trace.y, result.iv_surface[row, order], equal_nan=True)
-    np.testing.assert_allclose(trace.x, np.asarray(result.strikes)[order] / result.spot_price)
+    np.testing.assert_allclose(
+        trace.x, np.asarray(result.strikes)[order] / result.forward_prices[row]
+    )
     assert np.isnan(trace.y).any()
     assert all(item.connectgaps is False for item in smile.data)
     assert trace.name == dates[selected].strftime("%Y-%m-%d")
@@ -291,7 +326,7 @@ def test_smile_selection_preserves_observations_and_other_views(monkeypatch):
         np.asarray(trace.customdata)[:, 1],
         [visualization.SOURCE_LABELS[code] for code in result.source_grid[row, order]],
     )
-    for field in ["Strike", "K / S", "IV", "IV from", "fullData.name"]:
+    for field in ["Strike", "K / F", "IV", "IV from", "fullData.name"]:
         assert field in trace.hovertemplate
     for name, before in other_views.items():
         assert figures[name].to_json() == before
@@ -389,6 +424,7 @@ def test_atm_uses_raw_all_expiries_independent_of_view_controls(monkeypatch):
     result = _mark_result()
     expected = atm_term_structure_frame(surface_to_long_frame(
         result.iv_surface, result.expiries, result.strikes, result.spot_price,
+        forward_prices=result.forward_prices,
     ))
     app = _app()
     assert not app.exception
@@ -452,6 +488,7 @@ def test_all_views_follow_the_raw_deribit_chain(monkeypatch):
     frame = surface_to_long_frame(
         result.iv_surface, result.expiries, result.strikes, result.spot_price,
         expiry_datetimes=dates.reindex(result.expiries).tolist(), source_grid=result.source_grid,
+        forward_prices=result.forward_prices,
     )
     expected_atm = atm_term_structure_frame(frame)
     np.testing.assert_allclose(_line_traces(figures["make_atm_term_structure_figure"])[0].y,
@@ -761,7 +798,7 @@ def test_surface_chart_has_the_range_above_and_a_caption_and_interpolation_expan
     assert len(expander.caption) == 5 and not expander.markdown
     assert text.startswith("One surface is built from every observed IV")
     assert "same value in every range" in text
-    assert "one year of tau counts as 8 K / S units" in text
+    assert "one year of tau counts as 8 K / F units" in text
     assert text.endswith("hover reports their original IV.")
     assert "Surface interpolation" not in [e.label for e in app.sidebar.expander]
 

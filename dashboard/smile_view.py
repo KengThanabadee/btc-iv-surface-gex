@@ -18,8 +18,12 @@ def smile_view(frame, snapshot_id, iv_source):
         .drop_duplicates("tau")
         .itertuples(index=False)
     }
-    available_expiries = sorted(frame["tau"].unique())
-    finite_expiries = sorted(frame.loc[np.isfinite(frame["iv"]), "tau"].unique())
+    # An expiry without a forward has no K / F, so it has no smile to pick.
+    available_expiries = sorted(frame.loc[frame["forward_price"].notna(), "tau"].unique())
+    finite_expiries = [
+        tau for tau in sorted(frame.loc[np.isfinite(frame["iv"]), "tau"].unique())
+        if tau in available_expiries
+    ]
     with st.popover("Select expiries"):
         st.caption("Expiry (UTC)")
         selected_expiries = [

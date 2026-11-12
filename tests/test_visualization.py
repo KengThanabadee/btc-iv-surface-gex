@@ -33,6 +33,7 @@ def _long_frame():
         expiries=[0.5, 0.25],
         strikes=[110, 90],
         spot_price=100,
+        forward_prices=[100] * 2,
     )
 
 
@@ -66,7 +67,7 @@ from options_analytics.surface_transforms import (
     surface_to_long_frame,
 )
 
-frame = surface_to_long_frame([[0.2]], [0.25], [100], 100)
+frame = surface_to_long_frame([[0.2]], [0.25], [100], 100, forward_prices=[100])
 interpolate_surface_2d(frame)
 atm_term_structure_frame(frame)
 """
@@ -90,22 +91,50 @@ def test_surface_to_long_frame_preserves_shape_order_and_nan():
     assert np.isnan(frame.loc[1, "iv"])
 
 
+def test_moneyness_is_strike_over_its_expiry_forward_and_spot_is_kept():
+    frame = surface_to_long_frame(
+        [[0.2, 0.3], [0.4, 0.5], [0.6, 0.7]], [0.1, 0.5, 1.0], [80, 100], 100,
+        forward_prices=[100, 125, np.nan],
+    )
+    assert frame["forward_price"].tolist()[:4] == [100, 100, 125, 125]
+    assert frame["moneyness"].tolist()[:4] == [0.8, 1.0, 0.64, 0.8]
+    assert (frame["spot_price"] == 100).all()
+    # An expiry with no forward stays, without a moneyness.
+    no_forward = frame[frame["tau"] == 1.0]
+    assert len(no_forward) == 2
+    assert no_forward[["forward_price", "moneyness"]].isna().all().all()
+    assert no_forward["iv"].tolist() == [0.6, 0.7]
+
+
+@pytest.mark.parametrize("forwards", [[100], [100, 0], [100, -1], [100, np.inf]])
+def test_surface_to_long_frame_rejects_misaligned_or_unusable_forwards(forwards):
+    with pytest.raises(ValueError, match="forward_prices"):
+        surface_to_long_frame(
+            np.ones((2, 1)), [0.25, 0.5], [100], 100, forward_prices=forwards
+        )
+
+
 def test_surface_to_long_frame_rejects_bad_shape_and_spot_price():
     with pytest.raises(ValueError, match="shape"):
-        surface_to_long_frame(np.ones((1, 2)), [0.25, 0.5], [90, 100], 100)
+        surface_to_long_frame(np.ones((1, 2)), [0.25, 0.5], [90, 100], 100, forward_prices=[100] * 2)
 
     for spot_price in [0, -1, np.nan, np.inf]:
         with pytest.raises(ValueError, match="spot_price"):
-            surface_to_long_frame(np.ones((1, 1)), [0.25], [100], spot_price)
+            surface_to_long_frame(
+                np.ones((1, 1)), [0.25], [100], spot_price, forward_prices=[100]
+            )
 
 
 def test_source_grid_preserves_alignment_and_existing_output():
     args = ([[0.2, np.nan], [0.3, 0.4]], [0.5, 0.25], [110, 100], 100)
     metadata = ["2026-07-01", "2026-06-01"]
-    baseline = surface_to_long_frame(*args, expiry_datetimes=metadata)
+    baseline = surface_to_long_frame(
+        *args, expiry_datetimes=metadata, forward_prices=[100, 100]
+    )
     frame = surface_to_long_frame(
         *args, expiry_datetimes=metadata,
         source_grid=[["call", "missing"], ["near_atm_put_only", "near_atm_average"]],
+        forward_prices=[100, 100],
     )
     assert frame.source.tolist() == [
         "call", "missing", "near_atm_put_only", "near_atm_average"
@@ -118,7 +147,7 @@ def test_source_grid_preserves_alignment_and_existing_output():
 def test_source_grid_rejects_mismatched_shape(sources):
     with pytest.raises(ValueError, match="source_grid shape"):
         surface_to_long_frame([[0.2, 0.3]], [0.25], [90, 110], 100,
-                              source_grid=sources)
+                              source_grid=sources, forward_prices=[100] * 1)
 
 
 def test_chart_sources_follow_sorted_cells_and_selected_expiry():
@@ -129,6 +158,7 @@ def test_chart_sources_follow_sorted_cells_and_selected_expiry():
             ["call", "missing", "near_atm_call_only"],
             ["near_atm_put_only", "put", "near_atm_average"],
         ],
+        forward_prices=[100] * 2,
     ).sample(frac=1, random_state=7)
     figure = make_iv_heatmap(frame)
     assert _stack(figure, "customdata").tolist() == [
@@ -157,7 +187,7 @@ def test_chart_sources_follow_sorted_cells_and_selected_expiry():
 def test_surface_to_long_frame_aligns_and_normalizes_expiry_datetimes():
     surface = np.array([[0.20], [0.25], [np.nan]])
     expiries = [0.5, 0.25, 0.125]
-    without_metadata = surface_to_long_frame(surface, expiries, [100], 100)
+    without_metadata = surface_to_long_frame(surface, expiries, [100], 100, forward_prices=[100] * len(expiries))
 
     with_metadata = surface_to_long_frame(
         surface,
@@ -169,6 +199,7 @@ def test_surface_to_long_frame_aligns_and_normalizes_expiry_datetimes():
             datetime(2026, 7, 2, 8),
             None,
         ],
+        forward_prices=[100] * len(expiries),
     )
 
     assert str(with_metadata["expiry_datetime"].dtype) == "datetime64[ns, UTC]"
@@ -192,6 +223,7 @@ def test_surface_to_long_frame_rejects_invalid_expiry_datetimes():
             [100],
             100,
             expiry_datetimes=["2026-07-01"],
+            forward_prices=[100] * 2,
         )
 
     with pytest.raises(ValueError, match="expiry_datetimes.*valid"):
@@ -201,6 +233,7 @@ def test_surface_to_long_frame_rejects_invalid_expiry_datetimes():
             [100],
             100,
             expiry_datetimes=["not-a-date"],
+            forward_prices=[100] * 1,
         )
 
 
@@ -211,6 +244,7 @@ def test_surface_to_long_frame_accepts_mixed_valid_datetime_formats():
         [100],
         100,
         expiry_datetimes=["2026-07-01", "2026-07-02T08:00:00Z"],
+        forward_prices=[100] * 2,
     )
 
     assert frame["expiry_datetime"].tolist() == [
@@ -481,7 +515,7 @@ def test_make_iv_heatmap_sorts_grid_keeps_nan_and_strike_hover():
     np.testing.assert_allclose(custom[:, :, 1].astype(float), [[0.9, 1.1]] * 2)
     assert all(t.connectgaps is False for t in figure.data)
     assert "Strike" in trace.hovertemplate
-    assert figure.layout.xaxis.title.text == "K / S (log scale)"
+    assert figure.layout.xaxis.title.text == "K / F (log scale)"
     assert figure.layout.yaxis.title.text == "tau (years)"
 
 
@@ -497,6 +531,7 @@ def test_surface_heatmap_uses_equal_expiry_rows_and_value_type_hover():
                 ["put", "missing", "call"],
                 ["put", "near_atm_average", "call"],
             ],
+            forward_prices=[100] * 2,
         )
     )
 
@@ -539,6 +574,7 @@ def test_3d_surface_uses_same_values_and_true_tau_axis_as_heatmap():
             [[0.30, np.nan, 0.50], [0.25, 0.35, 0.45]],
             [0.25, 0.5], [90, 100, 110], 100,
             expiry_datetimes=["2026-06-01", "2026-09-01"],
+            forward_prices=[100] * 2,
         )
     )
     heatmap = make_iv_heatmap(frame, equal_expiry_spacing=True)
@@ -618,6 +654,7 @@ def test_exchange_mark_cells_are_labelled_deribit_mark():
                 ["put", "missing", "call"],
                 ["put", "near_atm_average", "call"],
             ],
+            forward_prices=[100] * 2,
         )
     )
 
@@ -639,6 +676,7 @@ def test_surface_hover_text_is_aligned_on_a_nonsquare_grid():
         [.5, .25], [110, 90, 100, 120], 100,
         source_grid=[["call", "put", "near_atm_average", "near_atm_call_only"],
                      ["call", "put", "near_atm_put_only", "call"]],
+        forward_prices=[100] * 2,
     ).sample(frac=1, random_state=4)
     trace = make_iv_surface_figure(frame).data[0]
     assert np.asarray(trace.text).shape == (2, 4)
@@ -684,6 +722,7 @@ def test_smile_axis_fits_selected_observations_without_removing_gaps():
     frame = surface_to_long_frame(
         [[np.nan, .4, np.nan, .5, np.nan], [.6, np.nan, np.nan, np.nan, .7]],
         [.25, .5], [10, 90, 100, 110, 400], 100,
+        forward_prices=[100] * 2,
     )
     figure = make_smile_figure(frame, selected_expiries=[.25])
     shown = 10 ** np.asarray(figure.layout.xaxis.range)
@@ -700,7 +739,7 @@ def test_smile_axis_fits_selected_observations_without_removing_gaps():
 
 @pytest.mark.parametrize("values", [[np.nan, np.nan], [.4, np.nan]])
 def test_smile_axis_handles_missing_or_single_observation(values):
-    frame = surface_to_long_frame([values], [.25], [100, 400], 100)
+    frame = surface_to_long_frame([values], [.25], [100, 400], 100, forward_prices=[100] * 1)
     figure = make_smile_figure(frame)
     expected = [.8, 1.2] if np.isnan(values).all() else [1 / 1.01, 1.01]
     shown = 10 ** np.asarray(figure.layout.xaxis.range)
@@ -728,7 +767,7 @@ def test_make_atm_term_structure_figure_keeps_gap_and_hover_fields():
     assert trace.connectgaps is False
     assert np.asarray(trace.customdata).shape == (2, 4)
     assert "Time to expiry: 91.25 days" in trace.text[0]
-    for label in ["IV", "Strike", "K / S", "ATM distance", "selection"]:
+    for label in ["IV", "Strike", "K / F", "ATM distance", "selection"]:
         assert label in trace.hovertemplate
     assert figure.layout.yaxis.tickformat == ".0%"
 
@@ -740,6 +779,7 @@ def test_figures_use_date_labels_and_tau_fallback_without_moving_coordinates():
         strikes=[110, 90],
         spot_price=100,
         expiry_datetimes=["2026-07-01T08:00:00Z", None],
+        forward_prices=[100] * 2,
     )
 
     heatmap = make_iv_heatmap(long_frame)
@@ -779,11 +819,13 @@ def test_all_views_share_source_expiry_and_frozen_maturity_hover():
         [[.21, .22, np.nan], [.31, .32, .33]],
         [.5, .25], [90, 100, 110], 100,
         expiry_datetimes=['2027-03-26T01:00:00-07:00', None],
+        forward_prices=[100] * 2,
     ).sample(frac=1, random_state=7)
-    expected = [
+    maturities = [
         'Expiry (UTC): Unavailable<br>Time to expiry: 91.25 days',
         'Expiry (UTC): 2027-03-26<br>Time to expiry: 182.50 days',
     ]
+    expected = [maturity + '<br>Forward: $100.00' for maturity in maturities]
     for categorical in [False, True]:
         figure = make_iv_heatmap(frame, equal_expiry_spacing=categorical)
         text = _stack(figure, "text")
@@ -801,7 +843,7 @@ def test_all_views_share_source_expiry_and_frozen_maturity_hover():
     for trace, maturity in zip(make_smile_figure(frame).data, expected):
         assert list(trace.text) == [maturity] * 3
     atm = make_atm_term_structure_figure(atm_term_structure_frame(frame)).data[0]
-    assert list(atm.text) == expected
+    assert list(atm.text) == maturities
     assert list(atm.x) == [.25, .5]
 
 
@@ -811,6 +853,7 @@ def test_surface_mesh_and_observed_markers_share_identical_hover_for_same_quote(
         [.25, .5], [90, 100, 110], 100,
         expiry_datetimes=['2026-06-01', '2026-09-01'],
         source_grid=[['put', 'missing', 'call'], ['put', 'near_atm_average', 'call']],
+        forward_prices=[100] * 2,
     )).sample(frac=1, random_state=6)
     surface, markers = make_iv_surface_figure(frame).data
     taus, moneyness = list(surface.y), np.asarray(surface.x)
@@ -834,6 +877,7 @@ def test_all_chart_strike_labels_preserve_fractions_and_numeric_data(with_source
             [["near_atm_average", "call"], ["missing", "call"]]
             if with_source else None
         ),
+        forward_prices=[82000] * 2,
     ).sample(frac=1, random_state=9)
     original = frame.copy(deep=True)
     labels = ["$82,000", "$82,000.25"]
@@ -876,6 +920,7 @@ def test_iv_hovers_use_reader_words():
         source_grid=[["put", "near_atm_average", "near_atm_call_only"],
                      ["near_atm_put_only", "near_atm_call_only", "missing"]],
         expiry_datetimes=["2027-03-26T08:00:00Z", "2026-12-25T08:00:00Z"],
+        forward_prices=[82_000] * 2,
     )
     smile = make_smile_figure(frame, selected_expiries=[.25]).data[0]
     assert list(smile.hovertext) == ["$81,000", "$82,000", "$83,500.5"]
@@ -883,7 +928,9 @@ def test_iv_hovers_use_reader_words():
     assert smile.customdata[:, 1].tolist() == [
         "Put only (no Call IV)", "Call only (no Put IV)", "No IV",
     ]
-    assert smile.text[0] == "Expiry (UTC): 2026-12-25<br>Time to expiry: 91.25 days"
+    assert smile.text[0] == (
+        "Expiry (UTC): 2026-12-25<br>Time to expiry: 91.25 days<br>Forward: $82,000.00"
+    )
     heatmap = _stack(make_iv_heatmap(frame), "customdata")
     assert heatmap[1, :, 1].tolist() == [
         "Put", "Call–Put average", "Call only (no Put IV)",
@@ -916,6 +963,7 @@ def test_smile_band_shades_only_strikes_with_both_edges():
     # Ask edges at every strike; bid edges missing at 1.0 and 1.3 (the 2026-10-16 case).
     frame = surface_to_long_frame(
         [[.50, .45, .40, .42, .44]], [.25], [90, 100, 110, 120, 130], 100,
+        forward_prices=[100] * 1,
     ).assign(
         band_low=[.48, np.nan, .38, .40, np.nan],
         band_high=[.52, .47, .42, .44, .46],
@@ -940,6 +988,7 @@ def _wide_frame():
         [[0.60, 0.50, 0.45, 0.40, 0.42, 0.48, 0.55],
          [0.55, 0.47, 0.43, 0.39, 0.41, 0.45, 0.50]],
         [0.25, 0.5], [50, 70, 85, 100, 120, 150, 200], 100,
+        forward_prices=[100] * 2,
     )
 
 
@@ -953,12 +1002,12 @@ def test_heatmap_draws_moneyness_on_a_log_axis_with_ks_ticks():
     xaxis = figure.layout.xaxis
 
     assert xaxis.type == "log"
-    assert xaxis.title.text == "K / S (log scale)"
+    assert xaxis.title.text == "K / F (log scale)"
     assert list(xaxis.tickvals) == pytest.approx([0.5, 2 / 3, 0.8, 1, 1.25, 1.5, 2])
     assert list(xaxis.ticktext) == ["0.5", "0.67", "0.8", "1", "1.25", "1.5", "2"]
     centres = _stack(figure, "customdata")[:, :, -1].astype(float)
     assert centres[0].tolist() == [0.5, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0]
-    assert "K / S: %{customdata[1]:.4f}" in figure.data[0].hovertemplate
+    assert "K / F: %{customdata[1]:.4f}" in figure.data[0].hovertemplate
     assert "Strike" in figure.data[0].hovertemplate
 
 
@@ -970,7 +1019,7 @@ def test_3d_surface_draws_moneyness_on_a_log_axis_with_ks_ticks():
     ):
         xaxis = figure.layout.scene.xaxis
         assert xaxis.type == "log"
-        assert xaxis.title.text == "K / S (log scale)"
+        assert xaxis.title.text == "K / F (log scale)"
         assert list(xaxis.tickvals) == pytest.approx(
             [0.5, 2 / 3, 0.8, 1, 1.25, 1.5, 2]
         )
@@ -979,7 +1028,7 @@ def test_3d_surface_draws_moneyness_on_a_log_axis_with_ks_ticks():
             0.5, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0
         ]
         assert figure.data[1].x.tolist() == frame["moneyness"].tolist()
-        assert "K / S: 0.5000" in figure.data[0].text[0][0]
+        assert "K / F: 0.5000" in figure.data[0].text[0][0]
         assert "Strike: $50" in figure.data[0].text[0][0]
 
 
@@ -988,7 +1037,7 @@ def test_smile_draws_moneyness_on_a_log_axis_with_equal_wings():
     xaxis = figure.layout.xaxis
 
     assert xaxis.type == "log"
-    assert xaxis.title.text == "K / S (log scale)"
+    assert xaxis.title.text == "K / F (log scale)"
     # A log axis range is in log10 units; observations 0.5 to 2.0 are padded
     # equally on both sides, so 0.5 and 2 sit at equal distances from 1.
     lower, upper = xaxis.range
@@ -997,7 +1046,7 @@ def test_smile_draws_moneyness_on_a_log_axis_with_equal_wings():
     assert list(xaxis.tickvals) == pytest.approx([0.5, 2 / 3, 0.8, 1, 1.25, 1.5, 2])
     assert list(xaxis.ticktext) == ["0.5", "0.67", "0.8", "1", "1.25", "1.5", "2"]
     assert figure.data[0].x.tolist() == [0.5, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0]
-    assert "K / S: %{x:.4f}" in figure.data[0].hovertemplate
+    assert "K / F: %{x:.4f}" in figure.data[0].hovertemplate
     # Shapes take K/S positions on a log axis, unlike the log10 axis range.
     spot_line = figure.layout.shapes[0]
     assert spot_line.x0 == spot_line.x1 == 1.0
@@ -1018,7 +1067,7 @@ def test_smile_draws_moneyness_on_a_log_axis_with_equal_wings():
 def test_3d_ticks_stay_inside_core_and_all_listed_ranges(
     strikes, expected_labels,
 ):
-    frame = surface_to_long_frame([[0.4] * len(strikes)], [0.25], strikes, 100)
+    frame = surface_to_long_frame([[0.4] * len(strikes)], [0.25], strikes, 100, forward_prices=[100] * 1)
     xaxis = make_iv_surface_figure(frame).layout.scene.xaxis
 
     assert list(xaxis.ticktext) == expected_labels
@@ -1031,6 +1080,7 @@ def test_heatmap_axis_reaches_past_its_range_only_to_show_end_cells_whole():
     # but their cells reach past them. Plotly centres cells in log space.
     frame = surface_to_long_frame(
         [[0.4] * 5], [0.25], [80.5, 90, 100, 110, 119.5], 100,
+        forward_prices=[100] * 1,
     )
     xaxis = make_iv_heatmap(frame, moneyness_range=(0.8, 1.2)).layout.xaxis
 
@@ -1046,6 +1096,7 @@ def test_heatmap_and_3d_span_a_range_wider_than_their_cells_with_its_ticks():
     # Wide's grid on the frozen snapshot runs from about 0.55 to 1.95.
     frame = surface_to_long_frame(
         [[0.4] * 5], [0.25], [55, 58, 100, 190, 195], 100,
+        forward_prices=[100] * 1,
     )
     heatmap = make_iv_heatmap(frame, moneyness_range=(0.5, 2.0)).layout.xaxis
     scene = make_iv_surface_figure(
@@ -1060,16 +1111,50 @@ def test_heatmap_and_3d_span_a_range_wider_than_their_cells_with_its_ticks():
 
 
 def _ragged_frame():
-    """Two expiries whose same strikes sit at different moneyness, as a later
-    forward basis will produce; the frame still carries only strike and
-    moneyness."""
-    frame = surface_to_long_frame(
+    """Two expiries with forwards 100 and 104, so the same strikes sit at
+    different K/F."""
+    return surface_to_long_frame(
         [[0.30, 0.25, 0.28], [0.35, 0.33, np.nan]],
         [0.25, 0.5], [90, 100, 110], 100,
+        forward_prices=[100, 104],
     )
-    forward = frame["tau"].map({0.25: 100.0, 0.5: 104.0})
-    frame["moneyness"] = frame["strike"] / forward
-    return frame
+
+
+def test_every_iv_chart_hover_reports_k_over_f_and_the_forward():
+    frame = _ragged_frame()
+    heatmap = make_iv_heatmap(frame)
+    for trace, forward in zip(heatmap.data, ["$100.00", "$104.00"]):
+        assert "K / F: %{customdata[" in trace.hovertemplate
+        assert all(f"<br>Forward: {forward}" in text for text in trace.text[0])
+    customdata = _stack(heatmap, "customdata")
+    np.testing.assert_allclose(
+        customdata[:, :, -1].astype(float),
+        customdata[:, :, 0].astype(float) / np.array([[100.0], [104.0]]),
+    )
+    surface, markers = make_iv_surface_figure(frame).data
+    assert "K / F: 0.8654<br>" in surface.text[1][0]
+    assert "Forward: $104.00" in surface.text[1][0]
+    assert all("Forward: $" in text for text in markers.text)
+    for trace, forward in zip(make_smile_figure(frame).data, ["$100.00", "$104.00"]):
+        assert "K / F: %{x:.4f}" in trace.hovertemplate
+        assert all(text.endswith(f"<br>Forward: {forward}") for text in trace.text)
+
+
+def test_an_expiry_without_a_forward_is_left_off_every_moneyness_chart():
+    frame = surface_to_long_frame(
+        [[0.30, 0.25, 0.28], [0.40, 0.40, 0.40], [0.35, 0.33, np.nan]],
+        [0.25, 0.4, 0.5], [90, 100, 110], 100,
+        forward_prices=[100, np.nan, 104],
+    )
+    heatmap = make_iv_heatmap(frame, equal_expiry_spacing=True)
+    assert len(heatmap.data) == 2
+    assert len(heatmap.layout.yaxis.tickvals) == 2
+    surface, markers = make_iv_surface_figure(frame).data
+    assert list(surface.y) == [0.25, 0.5]
+    assert 0.4 not in list(markers.y)
+    smiles = make_smile_figure(frame)
+    assert [trace.meta for trace in smiles.data] == [0.25, 0.5]
+    assert make_smile_figure(frame, selected_expiries=[0.4]).data == ()
 
 
 @pytest.mark.parametrize("equal_spacing", [False, True])
@@ -1090,7 +1175,7 @@ def test_heatmap_draws_one_trace_per_expiry_on_one_colour_axis(equal_spacing):
         assert edges[0] < centres[0] and edges[-1] > centres[-1]
         np.testing.assert_allclose(edges[1:-1], np.sqrt(centres[:-1] * centres[1:]))
         assert len(trace.y) == 2
-        assert "K / S: %{customdata[" in trace.hovertemplate
+        assert "K / F: %{customdata[" in trace.hovertemplate
         assert "%{x" not in trace.hovertemplate
 
 

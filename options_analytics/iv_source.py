@@ -151,6 +151,10 @@ class IVSourceResult:
     spot_price: float
     expiries: list[float]
     strikes: list[float]
+    # One forward per expiry, aligned with ``expiries``; NaN when none.
+    forward_prices: list[float]
+    # True where the snapshot lists a Call or a Put at that expiry and strike.
+    listed: np.ndarray
 
 
 # Call/Put weights of each Combined IV label; the band reuses the line's weights.
@@ -196,6 +200,15 @@ def _contract_grid(chain, values, flag, expiries, strikes):
     return grid
 
 
+def _listed_grid(chain, expiries, strikes):
+    listed = np.zeros((len(expiries), len(strikes)), dtype=bool)
+    rows = {tau: i for i, tau in enumerate(expiries)}
+    columns = {strike: j for j, strike in enumerate(strikes)}
+    for tau, strike in zip(chain["tau"], chain["strike"]):
+        listed[rows[tau], columns[strike]] = True
+    return listed
+
+
 def _chain_axes(chain):
     tau = _numeric(chain, "tau")
     strike = _numeric(chain, "strike")
@@ -218,6 +231,12 @@ def _chain_axes(chain):
         sorted(data["strike"].unique().tolist()),
         float(np.median(usable_spot)),
     )
+
+
+def _expiry_forwards(data, expiries):
+    """Each expiry's forward from the parsed chain, aligned with ``expiries``."""
+    forwards = data.groupby("tau")["forward_price"].first()
+    return [float(value) for value in forwards.reindex(expiries)]
 
 
 def solve_bid_ask_iv(chain: pd.DataFrame) -> pd.DataFrame:
@@ -267,11 +286,16 @@ def build_iv_source_surface(
         spot_price=spot_price,
         expiries=expiries,
         strikes=strikes,
+        forward_prices=_expiry_forwards(data, expiries),
+        listed=_listed_grid(data, expiries, strikes),
     )
 
 
 def iv_source_long_frame(result: IVSourceResult, expiry_datetimes=None) -> pd.DataFrame:
-    """Chart-ready long frame with Combined IV, its source labels and the band."""
+    """Chart-ready long frame with Combined IV, its source labels and the band.
+
+    A ``listed`` column marks the cells where the snapshot lists a contract.
+    """
     frame = surface_to_long_frame(
         result.iv_surface,
         result.expiries,
@@ -279,8 +303,10 @@ def iv_source_long_frame(result: IVSourceResult, expiry_datetimes=None) -> pd.Da
         result.spot_price,
         expiry_datetimes=expiry_datetimes,
         source_grid=result.source_grid,
+        forward_prices=result.forward_prices,
     )
     frame["band_low"] = result.band_low.reshape(-1)
     frame["band_high"] = result.band_high.reshape(-1)
+    frame["listed"] = result.listed.reshape(-1)
     frame["iv_source"] = result.iv_source
     return frame

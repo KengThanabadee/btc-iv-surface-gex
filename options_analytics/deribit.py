@@ -11,6 +11,7 @@ from options_analytics.chain import (
     _compute_mid_price,
     _parse_utc_timestamp,
     _to_float,
+    add_forward_price,
     compute_tau,
 )
 
@@ -79,7 +80,8 @@ def parse_deribit_snapshot(snapshot: dict) -> pd.DataFrame:
     """Return USD premiums and spot, retaining raw BTC quotes and frozen maturity.
 
     Contracts settled at the capture end are left out. Each row carries
-    open_interest (BTC), the reported forward underlying_price and the raw
+    open_interest (BTC), the reported forward underlying_price, its expiry's
+    forward_price (see ``chain.add_forward_price``) and the raw
     estimated_delivery_price; the index stays the one spot.
     """
     captured, results = _snapshot_results(snapshot)
@@ -146,6 +148,7 @@ def parse_deribit_snapshot(snapshot: dict) -> pd.DataFrame:
     frame = pd.DataFrame(rows)
     if frame.duplicated(["flag", "tau", "strike"]).any():
         raise ValueError("Duplicate Deribit flag/tau/strike identity")
+    frame = add_forward_price(frame)
     return frame.sort_values(["tau", "strike", "flag"]).reset_index(drop=True)
 
 

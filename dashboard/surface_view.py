@@ -53,7 +53,7 @@ def observed_caption(iv_source):
 
 
 def surface_view(frame, iv_source):
-    """The IV surface as a Heatmap or in 3D, over the chosen K / S range."""
+    """The IV surface as a Heatmap or in 3D, over the chosen K / F range."""
     # Widths follow each control's labels, so all three fit from about 1150 px.
     view_column, range_column, values_column = st.columns([3, 7, 4])
     with view_column:
@@ -123,7 +123,7 @@ def _interpolation_notes():
         )
         st.caption(
             "Distance between observations uses a fixed strike–time scale: "
-            "one year of tau counts as 8 K / S units. Strikes 0.01 apart are "
+            "one year of tau counts as 8 K / F units. Strikes 0.01 apart are "
             "then as close as expiries about half a day apart, so a gap is "
             "filled from its own expiry's strikes before other expiries."
         )
@@ -147,7 +147,7 @@ def visible_range_summary(frame, moneyness, iv_source):
         f"{counts.get('Observed', 0):,} {label} · "
         f"{counts.get('Interpolated', 0):,} interpolated · "
         f"{counts.get('Missing', 0):,} blank. "
-        f"K / S: {moneyness[0]:.2f}–{moneyness[1]:.2f}."
+        f"K / F: {moneyness[0]:.2f}–{moneyness[1]:.2f}."
     )
 
 

@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 
 import numpy as np
+import pandas as pd
 
 
 DAYS_PER_YEAR = 365  # Deribit's day count; the whole app uses it.
@@ -24,6 +25,22 @@ def _compute_mid_price(bid_price, ask_price):
     if ask_price < bid_price:
         return np.nan
     return (bid_price + ask_price) / 2
+
+
+def add_forward_price(chain: pd.DataFrame) -> pd.DataFrame:
+    """Return the chain with each contract's expiry forward as ``forward_price``.
+
+    The forward is the median of the finite, positive ``underlying_price``
+    over the contracts of that expiry (rows sharing ``tau``): every contract
+    of an expiry reports the same Deribit underlying, a few dollars apart
+    because each summary is refreshed separately. An even count averages the
+    middle two. An expiry with no usable value gets ``NaN``.
+    """
+    reported = pd.to_numeric(chain["underlying_price"], errors="coerce")
+    usable = reported.where(np.isfinite(reported) & (reported > 0))
+    frame = chain.copy()
+    frame["forward_price"] = usable.groupby(chain["tau"]).transform("median")
+    return frame
 
 
 def compute_tau(expiry_dt: datetime, now: datetime) -> float:

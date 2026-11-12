@@ -212,6 +212,37 @@ def midpoint_frame(chain):
     )
 
 
+def test_each_expiry_carries_its_forward_and_moneyness_is_strike_over_it(
+    midpoint_frame,
+):
+    result, frame = midpoint_frame
+    assert len(result.forward_prices) == len(result.expiries)
+    # The frozen snapshot: the forward runs from 1.0006 x spot at 0.7 days to
+    # 1.0507 x spot at 343.7 days.
+    ratio = np.asarray(result.forward_prices) / result.spot_price
+    assert ratio[0] == pytest.approx(1.0006, abs=5e-5)
+    assert ratio[-1] == pytest.approx(1.0507, abs=5e-5)
+    expected = np.repeat(result.forward_prices, len(result.strikes))
+    np.testing.assert_array_equal(frame["forward_price"], expected)
+    np.testing.assert_allclose(frame["moneyness"], frame["strike"] / expected)
+    assert (frame["spot_price"] == result.spot_price).all()
+
+
+def test_all_listed_spans_the_listed_contracts_k_over_f(chain, midpoint_frame):
+    from options_analytics.surface_transforms import resolve_moneyness_range
+
+    _, frame = midpoint_frame
+    listed = set(zip(chain["tau"], chain["strike"]))
+    assert frame["listed"].tolist() == [
+        (tau, strike) in listed for tau, strike in zip(frame["tau"], frame["strike"])
+    ]
+    # Listed contracts span K/F 0.2405-3.0063; the unlisted corners of the
+    # expiry x strike grid reach 0.2315-3.0384.
+    low, high = resolve_moneyness_range("All listed", frame)
+    assert low == pytest.approx(0.2405, abs=5e-5)
+    assert high == pytest.approx(3.0063, abs=5e-5)
+
+
 def test_long_frame_carries_line_band_and_source(midpoint_frame):
     result, frame = midpoint_frame
     np.testing.assert_array_equal(frame["iv"], result.iv_surface.reshape(-1))
@@ -237,7 +268,7 @@ def test_smile_draws_a_labelled_display_band_and_names_the_source(midpoint_frame
     assert "bid–ask display band of %{customdata[1]}:" in lines[0].hovertemplate
     row = result.expiries.index(tau)
     order = np.argsort(result.strikes)
-    moneyness = np.asarray(result.strikes)[order] / result.spot_price
+    moneyness = np.asarray(result.strikes)[order] / result.forward_prices[row]
     low, high = result.band_low[row, order], result.band_high[row, order]
     both = np.isfinite(low) & np.isfinite(high)
     expected = sorted(

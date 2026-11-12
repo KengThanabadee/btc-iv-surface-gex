@@ -160,20 +160,33 @@ from in plain words, for example "Call–Put average" or "Call only (no Put IV)"
 Below the selector, three tabs hold the IV charts: **IV surface**, **IV
 smiles** and **ATM term structure**. All IV tooltips show the expiry date in
 UTC, time to expiry in days (`tau × 365`) at the snapshot time and the strike
-in USD with thousands separators.
+in USD with thousands separators; the Heatmap, 3D surface and smile tooltips
+also show the expiry's forward.
 
-The Heatmap, the 3D surface and the IV smiles draw spot moneyness on a log
-axis titled "K / S (log scale)", so a strike sits at the same place in every
-tab and the put and call wings get equal width: K/S 0.5 and 2 are the same
-distance from 1, as are 0.8 and 1.25. Tick labels, hover and data stay in
-`K / S`. Ticks come from a fixed ladder (0.2, 0.25, 0.33, 0.5, 0.67, 0.8, 1,
+Each expiry has one **forward** `F`: the median of the finite, positive
+`underlying_price` its contracts report. Every contract of an expiry reports
+the same Deribit underlying (the expiry's future, or a synthetic one when no
+future is listed), a few dollars apart because Deribit refreshes each
+contract's summary separately; with an even count the median averages the
+middle two. On the frozen snapshot the forward runs from 1.0006 × spot at 0.7
+days to 1.0507 × spot at 343.7 days. An expiry whose contracts report no
+forward is left off the moneyness charts and the smile picker, and a note
+above the IV charts names it.
+
+The Heatmap, the 3D surface and the IV smiles draw moneyness `K / F`, each
+strike against its own expiry's forward, on a log axis titled "K / F (log
+scale)", so each expiry's at-the-money strikes line up at 1 and the put and
+call wings get equal width: K/F 0.5 and 2 are the same distance from 1, as are
+0.8 and 1.25. One strike sits at a different K/F on each expiry. Tick labels,
+hover and data stay in `K / F`. Ticks come from a fixed ladder (0.2, 0.25, 0.33, 0.5, 0.67, 0.8, 1,
 1.25, 1.5, 2, 3, 4, 5) and show the values inside the plotted range; when the
 range spans less than a factor of 2, as Core does, the ladder steps by 0.1
 around 1 (0.9, 1.1 and 1.2 in place of 1.25). The 0.33 and 0.67 ticks sit at
 exactly 1/3 and 2/3, mirroring 3 and 1.5. The Heatmap and the 3D surface plot
 their axis over the selected moneyness range's bounds, so both show the same
 ticks for a range and its ends are ticks: Core shows 0.8, 0.9, 1, 1.1 and
-1.2; Wide 0.5 to 2. Heatmap cells are centred on their `K / S` in log space,
+1.2; Wide 0.5 to 2. Heatmap cells are centred on their own row's `K / F` in
+log space,
 and its axis reaches past the range only as far as its end cells need to show
 whole. The IV smiles' axis fits the selected observations.
 
@@ -182,11 +195,14 @@ whole. The IV smiles' axis fits the selected observations.
 Three controls sit in a row above the chart:
 
 - **View**: **Heatmap** (default) or **3D**.
-- **Moneyness range** in `K / S`, for both views: **Core (0.8–1.2)**, the
-  strikes every expiry lists; **Wide (0.5–2.0)** (default), the shape of the
-  smile beyond the near-the-money strikes; or **All listed**, from the open
-  snapshot's lowest to highest listed strike (about 0.24–3.04 on the frozen
-  snapshot), so a snapshot with wider listings is never cut off. Every expiry
+- **Moneyness range** in `K / F`, for both views, bounds included:
+  **Core (0.8–1.2)**, the strikes every expiry lists; **Wide (0.5–2.0)**
+  (default), the shape of the smile beyond the near-the-money strikes; or
+  **All listed**, from the lowest to the highest `K / F` of the open snapshot's
+  listed contracts (0.2405–3.0063 on the frozen snapshot; the unlisted corners
+  of the expiry × strike grid are not counted), so a snapshot with wider
+  listings is never cut off. In a narrow range a row can show blank cells just
+  past the range's ends, at strikes that fall inside it on another expiry. Every expiry
   stays a row in every range. A cell beyond an expiry's own listed strikes is
   filled from the expiries around it when they list that moneyness, and stays
   blank otherwise.
@@ -194,7 +210,7 @@ Three controls sit in a row above the chart:
   mark** under Exchange mark), shown only in the Heatmap view; it keeps its
   value while 3D is shown.
 
-The Heatmap colours IV across spot moneyness (`K / S`) and expiry, with
+The Heatmap colours IV across moneyness (`K / F`) and expiry, with
 expiry rows of equal height ordered by maturity. In Surface mode observed
 values are preserved, supported gaps are filled by 2D total-variance
 interpolation, and unsupported cells stay blank; Observed mode shows solved IV
@@ -205,7 +221,7 @@ their original IV). It switches to a compact layout when its width is below
 700px.
 
 A caption above the chart counts the observed, interpolated and blank cells in
-the visible range and prints its `K / S` bounds to two decimals; a one-line caption under it names the fill, and the
+the visible range and prints its `K / F` bounds to two decimals; a one-line caption under it names the fill, and the
 **Surface interpolation** expander explains it. Hover distinguishes Observed,
 Interpolated and Missing cells, with `2D linear total variance` as the
 interpolated value source.
@@ -216,21 +232,23 @@ cell therefore has the same value in every range, and a cell near a range's
 edge is filled from the observations around it, including any just outside
 the range. The interpolation converts
 observed IV to total variance `w = IV² × tau`, interpolates it
-piecewise-linearly across spot moneyness and numerical `tau`, then converts
+piecewise-linearly across moneyness `K / F` and numerical `tau`, then converts
 back with `IV = sqrt(w / tau)`. Observed values stay unchanged, cells outside
 the observations' convex hull stay missing, and fewer than three non-collinear
 observations leave every gap unfilled. It fills the existing grid rather than
 adding display points. The surface is a display, not an arbitrage-free fit.
 
 Distance in the fill uses a fixed **strike–time scale**: triangulation runs on
-(`K / S`, `tau × 8`), so 1 year of `tau` counts as 8 `K / S` units for every
+(`K / F`, `tau × 8`), so 1 year of `tau` counts as 8 `K / F` units for every
 range and snapshot (`STRIKE_TIME_SCALE` in
 `options_analytics/surface_transforms.py`). Strikes 0.01 apart then count as
 close as expiries about half a day apart, so a gap is filled from its own
 expiry's neighbouring strikes before other expiries. On the frozen snapshot,
 leave-one-out refill error (hide each Exchange mark IV, fill it back) falls as
 the scale rises and stops improving from 8 upward, at about 0.25 vol points in
-every range; 8 is the smallest value on that plateau.
+every range; 8 is the smallest value on that plateau. That calibration was
+made with spot moneyness `K / S`; the scale is kept on `K / F` without
+re-validation.
 
 ### IV smiles
 
@@ -256,13 +274,14 @@ names the option the band belongs to, the same one as "IV from".
 ### ATM term structure
 
 The ATM term structure shows near-ATM IV across every expiry. Each expiry uses
-the nearest finite Combined IV within 2% of spot, averaging equally near
+the nearest finite Combined IV within 2% of the forward in `K / F`, averaging
+equally near
 strikes; expiries without one stay gaps, and a note under the chart counts
 them. Numerical maturity (`tau`) spaces the dates. The same bid–ask display
 band is shaded around the line: each expiry takes the band edges of its chosen
 strikes, averaged like IV, and an edge missing on any averaged strike stays
 missing. Hover names the option behind the line and band ("IV from"), usually
-the Call–Put average since the proxy sits within 2% of spot. The **Reading the
+the Call–Put average when the proxy strike sits within 2% of spot. The **Reading the
 bid–ask shading** expander explains the band, and
 the **ATM selection details** expander lists every expiry's status.
 
@@ -324,7 +343,8 @@ snapshot and settings.
   `data/deribit_btc_gamma_check_*.json`
   (`experiments/capture_deribit_ticker_gamma.py`).
 - **Coverage is measurable.** `scripts/snapshot_coverage.py` prints, by
-  `K / S` bucket and by expiry, how many contracts are listed, quoted and
+  `K / F` bucket and by expiry (with each expiry's forward and listed `K / F`
+  span), how many contracts are listed, quoted and
   solved, and how many surface cells are observed, interpolated or blank
   with the dashboard's build-then-slice fill (`--range` takes `Core`, `Wide`,
   `All listed` or `LOW HIGH`; `--source` picks the IV source).
@@ -349,14 +369,18 @@ unsupported currencies are rejected.
 Bid and ask premiums are multiplied by the captured BTC/USD index to give USD
 per BTC; the BTC values stay as `bid_price_btc`, `ask_price_btc`,
 `mid_price_btc` and `mark_price_btc`. That same index, from
-`get_index_price`, is the one spot for USD conversion and moneyness; the book
-summary's `estimated_delivery_price` is kept as raw data only.
+`get_index_price`, is the one spot for USD conversion, gamma exposure, the
+open-interest strike window and the Quote midpoint solver's inputs; moneyness
+uses each expiry's forward instead. The book summary's
+`estimated_delivery_price` is kept as raw data only.
 
 A valid mid requires a positive, finite, uncrossed bid and ask; otherwise
 `mid_price` is `NaN` and `quote_source` is `"none"`, and neither the mark
 price nor the exchange's own mid fills it. `mark_iv` is converted from percent
 to decimal. Each contract also carries `open_interest` in BTC and its reported
-forward `underlying_price`; a missing value stays `NaN`, never zero.
+forward `underlying_price`; a missing value stays `NaN`, never zero. Parsing
+adds `forward_price`, its expiry's forward (`NaN` when no contract of the
+expiry reports one).
 
 Source expiry timestamps and the capture end set `tau` on a 365-day year,
 matching Deribit. Contracts whose `tau` is zero or below at the capture end
@@ -396,7 +420,7 @@ IV grids are expiry rows by strike columns:
 - Time to expiry uses a 365-day year; IV is undefined at expiry (`T > 0`).
 - The GEX sign is a chosen customer/dealer assumption, not observed dealer
   inventory.
-- The ATM proxy accepts only the nearest finite IV within 2% of spot; equally
+- The ATM proxy accepts only the nearest finite IV within 2% of the forward; equally
   near listed strikes are averaged.
 - Interpolation fills inside the observed range only; there is no
   extrapolation.

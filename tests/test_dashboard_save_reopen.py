@@ -145,10 +145,12 @@ def test_reopening_a_saved_analysis_restores_every_setting_and_the_same_charts(
     assert saved["snapshot"] == load_deribit_snapshot(SNAPSHOT_PATH)
 
 
-@pytest.mark.parametrize("version", [3, saved_analysis.CALCULATION_VERSION + 1])
+@pytest.mark.parametrize("version", [4, saved_analysis.CALCULATION_VERSION + 1])
 def test_a_different_calculation_version_shows_a_recompute_notice(
     saved_files, upload, version
 ):
+    # Version 4 files predate the forward basis (moneyness K / S).
+    assert saved_analysis.CALCULATION_VERSION == 5
     app = _app()
     saved = json.loads(saved_files[-1])
     saved["calculation_version"] = version
@@ -217,8 +219,8 @@ def test_reopening_another_snapshot_switches_the_page_and_controls_keep_working(
     assert _segmented(app, "Puts").value == "Customer sells"
     assert [box.value for box in smile_boxes(app)] == [i == 3 for i in range(len(expiries))]
     assert app.segmented_control(key="moneyness_range").value == "All listed"
-    low, high = (chain["strike"] / chain["index_price"]).agg(["min", "max"])
-    assert any(f"K / S: {low:.2f}–{high:.2f}." in c.value for c in app.caption)
+    low, high = (chain["strike"] / chain["forward_price"]).agg(["min", "max"])
+    assert any(f"K / F: {low:.2f}–{high:.2f}." in c.value for c in app.caption)
 
     _segmented(app, "Puts").set_value("Customer buys").run()
     smile_boxes(app)[0].set_value(True).run()

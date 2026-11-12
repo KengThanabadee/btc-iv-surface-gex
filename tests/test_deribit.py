@@ -247,3 +247,38 @@ def test_fetch_failures_raise_one_error_type_with_the_reason(case):
         reason = "JSON-RPC"
     with pytest.raises(DeribitFetchError, match=reason):
         fetch_deribit_snapshot(session=session)
+
+
+def _expiry_reporting(raw, instrument, book, expiry, levels):
+    """Contracts of one expiry, one strike each, reporting ``levels`` as forward."""
+    for index, level in enumerate(levels):
+        other, other_book = deepcopy(instrument), deepcopy(book)
+        name = f"{instrument['instrument_name']}-{expiry:%d%b}-{index}"
+        other["instrument_name"] = other_book["instrument_name"] = name
+        other["expiration_timestamp"] = expiry.timestamp() * 1000
+        other["strike"] = 50000 + 1000 * index
+        if level is None:
+            other_book.pop("underlying_price", None)
+        else:
+            other_book["underlying_price"] = level
+        raw["requests"][0]["response"]["result"].append(other)
+        raw["requests"][1]["response"]["result"].append(other_book)
+
+
+def test_each_expiry_has_one_forward_the_median_of_its_reported_levels():
+    raw, instrument, book = _one_contract()
+    raw["requests"][0]["response"]["result"] = []
+    raw["requests"][1]["response"]["result"] = []
+    captured = _captured(raw)
+    odd, even, none = (captured + timedelta(days=days) for days in (7, 30, 90))
+    _expiry_reporting(raw, instrument, book, odd, [83000, 83010, 83000])
+    # Two levels, an even count: the middle two average to 83,105.
+    _expiry_reporting(raw, instrument, book, even, [83100, 83100, 83110, 83110])
+    _expiry_reporting(raw, instrument, book, none, [None, "bad", 0])
+    chain = parse_deribit_snapshot(raw)
+    forwards = chain.groupby("expiry_dt")["forward_price"]
+    assert (forwards.nunique(dropna=False) == 1).all()
+    first = forwards.first()
+    assert first[odd] == 83000
+    assert first[even] == 83105
+    assert chain.loc[chain.expiry_dt == none, "forward_price"].isna().all()

@@ -11,7 +11,7 @@ from dashboard.band_note import BAND_CAPTION, band_expander, combined_iv_name
 def term_structure_view(frame, iv_source):
     atm_frame = atm_term_structure_frame(frame)
     st.caption(
-        f"{combined_iv_name(iv_source)} nearest to spot within 2% · "
+        f"{combined_iv_name(iv_source)} nearest to the forward within 2% · "
         "all expiries · " + BAND_CAPTION
     )
     st.plotly_chart(
@@ -27,7 +27,7 @@ def term_structure_view(frame, iv_source):
     band_expander()
     with st.expander("ATM selection details"):
         st.caption(
-            "Choose the nearest finite Combined IV within 2% of spot. "
+            "Choose the nearest finite Combined IV within 2% of the forward. "
             "Equally near strikes are averaged. Maturity spacing uses tau in years."
         )
         st.dataframe(

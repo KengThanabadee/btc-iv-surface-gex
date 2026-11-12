@@ -4,8 +4,8 @@ from scipy.interpolate import LinearNDInterpolator
 from scipy.spatial import QhullError
 
 
-# Moneyness ranges by name, with (low, high) K/S bounds; All listed has none
-# and spans the snapshot's lowest to highest listed K/S.
+# Moneyness ranges by name, with (low, high) K/F bounds; All listed has none
+# and spans the snapshot's lowest to highest listed K/F.
 ALL_LISTED = "All listed"
 MONEYNESS_RANGES = {
     "Core": (0.8, 1.2),
@@ -13,16 +13,19 @@ MONEYNESS_RANGES = {
     ALL_LISTED: None,
 }
 DEFAULT_MONEYNESS_RANGE = "Wide"
-# Strike–time scale of the 2D fill: 1 year of tau counts as 8 K/S units, for
-# every range and snapshot. Leave-one-out refill error on the frozen snapshot
-# stops improving from 8 upward; at 8, K/S 0.01 apart is as close as expiries
-# about half a day apart, so gaps borrow from their own expiry first.
+# Strike–time scale of the 2D fill: 1 year of tau counts as 8 moneyness units,
+# for every range and snapshot. It was calibrated on K/S, where leave-one-out
+# refill error on the frozen snapshot stops improving from 8 upward, and is
+# kept on K/F without re-validation. At 8, moneyness 0.01 apart is as close as
+# expiries about half a day apart, so gaps borrow from their own expiry first.
 STRIKE_TIME_SCALE = 8.0
 # IV chart view choices; the dashboard and saved analyses share them.
 HEATMAP_VALUES = ("Surface", "Observed")
 SURFACE_VIEWS = ("Heatmap", "3D")
 
-_LONG_FRAME_COLUMNS = {"tau", "strike", "iv", "moneyness"}
+_LONG_FRAME_COLUMNS = {"tau", "strike", "iv", "forward_price", "moneyness"}
+# The ATM proxy reads moneyness only; ATM IV at the forward replaces it.
+_ATM_INPUT_COLUMNS = {"tau", "strike", "iv", "moneyness"}
 _ATM_TOLERANCE = 1e-12
 _SURFACE_VALUE_TYPES = {
     "observed": "Observed",
@@ -67,9 +70,14 @@ def _normalize_expiry_datetimes(
 
 def surface_to_long_frame(
     iv_surface, expiries, strikes, spot_price, expiry_datetimes=None,
-    source_grid=None,
+    source_grid=None, *, forward_prices,
 ) -> pd.DataFrame:
     """Convert an expiry-by-strike IV grid to chart-ready long-form data.
+
+    ``forward_prices`` holds one forward per expiry, aligned with
+    ``expiries``; ``moneyness`` is ``strike / forward_price``. An expiry whose
+    forward is ``NaN`` stays in the frame with ``forward_price`` and
+    ``moneyness`` ``NaN``. ``spot_price`` is kept as its own column.
 
     Optional source_grid labels must align with iv_surface and are preserved
     unchanged in a source column, including labels for missing IV cells.
@@ -79,6 +87,7 @@ def surface_to_long_frame(
         expiry_values = np.asarray(list(expiries), dtype=float)
         strike_values = np.asarray(list(strikes), dtype=float)
         spot_value = float(spot_price)
+        forward_values = np.asarray(list(forward_prices), dtype=float)
     except (TypeError, ValueError) as exc:
         raise ValueError("surface inputs must be numeric") from exc
 
@@ -89,12 +98,18 @@ def surface_to_long_frame(
         )
     if not np.isfinite(spot_value) or spot_value <= 0:
         raise ValueError("spot_price must be finite and positive")
+    if forward_values.shape != expiry_values.shape:
+        raise ValueError("forward_prices must contain one value per expiry")
+    given = ~np.isnan(forward_values)
+    if not np.isfinite(forward_values[given]).all() or (forward_values[given] <= 0).any():
+        raise ValueError("forward_prices must be finite and positive, or NaN")
 
     expiry_datetime_values = _normalize_expiry_datetimes(
         expiry_datetimes, len(expiry_values)
     )
     tau = np.repeat(expiry_values, len(strike_values))
     strike = np.tile(strike_values, len(expiry_values))
+    forward = np.repeat(forward_values, len(strike_values))
     data = {"tau": tau}
     if expiry_datetime_values is not None:
         data["expiry_datetime"] = expiry_datetime_values.repeat(
@@ -105,7 +120,8 @@ def surface_to_long_frame(
             "strike": strike,
             "iv": surface.reshape(-1),
             "spot_price": spot_value,
-            "moneyness": strike / spot_value,
+            "forward_price": forward,
+            "moneyness": strike / forward,
         }
     )
     if source_grid is not None:
@@ -122,17 +138,22 @@ def interpolate_surface_2d(long_frame: pd.DataFrame) -> pd.DataFrame:
     One surface per snapshot and IV source: every original finite IV
     (observed_iv when present) supports the fill, whatever range is viewed;
     ``moneyness_range_slice`` then picks a range. Interpolate w = IV**2 * tau
-    on (K/S, tau * STRIKE_TIME_SCALE), then recover IV = sqrt(w/tau).
+    on (K/F, tau * STRIKE_TIME_SCALE), then recover IV = sqrt(w/tau).
+
+    Rows of an expiry with no forward (``forward_price`` NaN) have no
+    position: they neither support nor receive a fill and keep their
+    observed IV.
 
     Observations, quote provenance, metadata, row order and index are preserved.
     Outside the observed convex hull, or without non-collinear 2D support,
     missing cells remain NaN. This operation creates no additional grid cells.
     """
     _require_columns(long_frame, _LONG_FRAME_COLUMNS, "long_frame")
-    coordinates = long_frame[["moneyness", "tau"]].to_numpy(dtype=float)
+    placed = long_frame["forward_price"].notna().to_numpy()
+    coordinates = long_frame[["moneyness", "tau"]].to_numpy(dtype=float)[placed]
     if not np.isfinite(coordinates).all() or (coordinates <= 0).any():
         raise ValueError("moneyness and tau must be finite and positive")
-    if long_frame.duplicated(["tau", "moneyness"]).any():
+    if long_frame[placed].duplicated(["tau", "moneyness"]).any():
         raise ValueError("long_frame must have unique tau and moneyness cells")
 
     frame = long_frame.copy()
@@ -155,15 +176,16 @@ def interpolate_surface_2d(long_frame: pd.DataFrame) -> pd.DataFrame:
         frame.index = original_index
         return frame
 
-    if finite.sum() < 3 or finite.all():
+    supported_by = finite & placed
+    if supported_by.sum() < 3 or not (placed & ~finite).any():
         return finish()
 
     points = frame[["moneyness", "tau"]].to_numpy(dtype=float)
     scaled = points * [1.0, STRIKE_TIME_SCALE]
-    support = scaled[finite]
+    support = scaled[supported_by]
     if np.linalg.matrix_rank(support - support[0]) < 2:
         return finish()
-    total_variance = observed[finite] ** 2 * points[finite, 1]
+    total_variance = observed[supported_by] ** 2 * points[supported_by, 1]
     if not np.isfinite(total_variance).all():
         raise ValueError("observed total variance must be finite")
     try:
@@ -171,7 +193,7 @@ def interpolate_surface_2d(long_frame: pd.DataFrame) -> pd.DataFrame:
     except QhullError:
         # Degenerate support cannot define a stable 2D triangulation.
         return finish()
-    targets = np.flatnonzero(~finite)
+    targets = np.flatnonzero(placed & ~finite)
     variance = interpolator(scaled[targets])
     supported = np.isfinite(variance) & (variance >= 0)
     targets = targets[supported]
@@ -193,9 +215,11 @@ def moneyness_range_label(range_name: str) -> str:
 
 
 def resolve_moneyness_range(moneyness_range, frame: pd.DataFrame) -> tuple[float, float]:
-    """The (low, high) K/S of a range name, or of a (low, high) pair.
+    """The (low, high) K/F of a range name, or of a (low, high) pair.
 
-    All listed spans the lowest to highest K/S of the frame's grid.
+    All listed spans the lowest to highest K/F of the listed cells, those
+    the frame's ``listed`` column marks; without that column, of every cell.
+    Cells without a forward have no K/F and are not counted.
     """
     if isinstance(moneyness_range, str):
         if moneyness_range not in MONEYNESS_RANGES:
@@ -203,7 +227,10 @@ def resolve_moneyness_range(moneyness_range, frame: pd.DataFrame) -> tuple[float
         moneyness_range = MONEYNESS_RANGES[moneyness_range]
     if moneyness_range is None:
         _require_columns(frame, {"moneyness"}, "frame")
-        return float(frame["moneyness"].min()), float(frame["moneyness"].max())
+        moneyness = frame["moneyness"]
+        if "listed" in frame.columns:
+            moneyness = moneyness[frame["listed"].astype(bool)]
+        return float(moneyness.min()), float(moneyness.max())
     low, high = moneyness_range
     return float(low), float(high)
 
@@ -224,7 +251,10 @@ def moneyness_range_surface(
 def moneyness_range_slice(
     surface_frame: pd.DataFrame, min_moneyness: float, max_moneyness: float
 ) -> pd.DataFrame:
-    """Keep the cells whose K/S lies inside the inclusive bounds, unchanged."""
+    """Keep the cells whose K/F lies inside the inclusive bounds, unchanged.
+
+    Cells without a forward have no K/F and are left out.
+    """
     _require_columns(surface_frame, {"moneyness"}, "surface_frame")
     try:
         lower, upper = float(min_moneyness), float(max_moneyness)
@@ -263,7 +293,7 @@ def atm_term_structure_frame(
     strikes' Combined IV labels, joined with " / " when averaged strikes
     differ.
     """
-    _require_columns(long_frame, _LONG_FRAME_COLUMNS, "long_frame")
+    _require_columns(long_frame, _ATM_INPUT_COLUMNS, "long_frame")
     band_columns = [
         column for column in ("band_low", "band_high")
         if column in long_frame.columns

@@ -11,7 +11,7 @@ from options_analytics.positioning import GEX_MODES, strikes_in_range
 from options_analytics.surface_transforms import MONEYNESS_RANGES
 
 
-_LONG_FRAME_COLUMNS = {"tau", "strike", "iv", "moneyness"}
+_LONG_FRAME_COLUMNS = {"tau", "strike", "iv", "forward_price", "moneyness"}
 _ATM_FRAME_COLUMNS = {
     "tau",
     "strike",
@@ -22,8 +22,8 @@ _ATM_FRAME_COLUMNS = {
 }
 
 
-MONEYNESS_AXIS_TITLE = "K / S (log scale)"
-# K/S tick ladder for log moneyness axes. Reciprocal pairs (0.5 and 2,
+MONEYNESS_AXIS_TITLE = "K / F (log scale)"
+# K/F tick ladder for log moneyness axes. Reciprocal pairs (0.5 and 2,
 # 0.8 and 1.25) sit at equal distances from 1, so each wing reads alike.
 _MONEYNESS_TICKS = (
     (0.2, "0.2"), (0.25, "0.25"), (1 / 3, "0.33"), (0.5, "0.5"),
@@ -34,12 +34,12 @@ _MONEYNESS_TICKS = (
 # steps by 0.1 around 1 instead of 1.25, so Core's ends 0.8 and 1.2 are ticks.
 _NARROW_MONEYNESS_TICKS = ((0.9, "0.9"), (1.1, "1.1"), (1.2, "1.2"))
 _NARROW_LOG_SPAN = np.log(2.0)
-# Moneyness axis of a figure with no K/S to show.
+# Moneyness axis of a figure with no K/F to show.
 _EMPTY_MONEYNESS_RANGE = MONEYNESS_RANGES["Core"]
 
 
 def _moneyness_ticks(lower, upper):
-    """Ladder tick values and K/S labels that fall inside ``[lower, upper]``."""
+    """Ladder tick values and K/F labels that fall inside ``[lower, upper]``."""
     ladder = list(_MONEYNESS_TICKS)
     if np.log(upper / lower) < _NARROW_LOG_SPAN:
         ladder = sorted(
@@ -55,7 +55,7 @@ def _moneyness_ticks(lower, upper):
 
 
 def _log_moneyness_axis(lower, upper):
-    """Axis properties drawing K/S on a log axis with ladder ticks."""
+    """Axis properties drawing K/F on a log axis with ladder ticks."""
     tickvals, ticktext = _moneyness_ticks(lower, upper)
     return {
         "type": "log",
@@ -71,11 +71,11 @@ _SINGLE_CELL_LOG_HALF_WIDTH = 0.05
 
 
 def _log_cell_edges(moneyness):
-    """Cell edges (one more than cells) around sorted K/S values on a log axis.
+    """Cell edges (one more than cells) around sorted K/F values on a log axis.
 
     Edges sit at log midpoints between neighbours; the end cells extend by
     half their neighbouring gap, so the edges reach past the lowest and
-    highest K/S. Empty input gives no edges.
+    highest K/F. Empty input gives no edges.
     """
     values = np.asarray(moneyness, dtype=float)
     if len(values) == 0:
@@ -105,12 +105,13 @@ def _row_edges(positions):
 
 
 def _strike_grids(long_frame):
-    """IV, strike and K/S grids (expiry rows by strike columns).
+    """IV, strike and K/F grids (expiry rows by strike columns).
 
-    Cells are placed by strike; each cell's K/S comes from its own row. A
-    cell the frame lacks has NaN IV and the K/S its strike has in that row.
+    Cells are placed by strike; each cell's K/F comes from its own row's
+    forward. A cell the frame lacks has NaN IV and the K/F its strike has in
+    that row. Rows of an expiry without a forward are left out.
     """
-    frame = long_frame[np.isfinite(long_frame["moneyness"].to_numpy(dtype=float))]
+    frame = long_frame[np.isfinite(long_frame["forward_price"].to_numpy(dtype=float))]
     iv_grid = (
         frame.pivot(index="tau", columns="strike", values="iv")
         .sort_index(axis=0)
@@ -121,11 +122,12 @@ def _strike_grids(long_frame):
         .reindex(index=iv_grid.index, columns=iv_grid.columns)
     )
     strikes = iv_grid.columns.to_numpy(dtype=float)
-    ratio = (frame["moneyness"] / frame["strike"]).groupby(frame["tau"]).first()
-    ratio = ratio.reindex(iv_grid.index).to_numpy(dtype=float)
+    forwards = frame.groupby("tau")["forward_price"].first()
+    forwards = forwards.reindex(iv_grid.index).to_numpy(dtype=float)
     moneyness_grid = moneyness_grid.fillna(
         pd.DataFrame(
-            np.outer(ratio, strikes), index=iv_grid.index, columns=iv_grid.columns
+            np.outer(1 / forwards, strikes),
+            index=iv_grid.index, columns=iv_grid.columns,
         )
     )
     strike_grid = pd.DataFrame(
@@ -187,12 +189,22 @@ def _spaced_tau_ticks(taus, minimum_spacing_fraction=0.08):
 
 
 def _maturity_hover(frame, taus):
-    """Format source expiry and frozen maturity consistently across charts."""
-    return [
-        f"Expiry (UTC): {label if not label.startswith('tau=') else 'Unavailable'}<br>"
-        f"Time to expiry: {float(tau) * DAYS_PER_YEAR:.2f} days"
-        for tau, label in zip(taus, _expiry_labels(frame, taus))
-    ]
+    """Format source expiry, frozen maturity and, when the frame has it, the
+    expiry's forward consistently across charts."""
+    forwards = (
+        frame.groupby("tau")["forward_price"].first()
+        if "forward_price" in frame.columns else None
+    )
+    texts = []
+    for tau, label in zip(taus, _expiry_labels(frame, taus)):
+        text = (
+            f"Expiry (UTC): {label if not label.startswith('tau=') else 'Unavailable'}<br>"
+            f"Time to expiry: {float(tau) * DAYS_PER_YEAR:.2f} days"
+        )
+        if forwards is not None:
+            text += f"<br>Forward: ${forwards.get(tau, np.nan):,.2f}"
+        texts.append(text)
+    return texts
 
 
 def _format_strike(strike):
@@ -231,7 +243,7 @@ def _surface_hover_text(
     maturity, moneyness, strike, iv, *,
     source_label=None, source=None, value_type=None, iv_label="IV",
 ):
-    parts = [maturity, f"K / S: {moneyness:.4f}", f"Strike: {_format_strike(strike)}"]
+    parts = [maturity, f"K / F: {moneyness:.4f}", f"Strike: {_format_strike(strike)}"]
     if source_label is not None:
         parts.append(f"{source_label}: {escape(str(_source_label(source)))}")
     if value_type is not None:
@@ -243,7 +255,7 @@ def _surface_hover_text(
 def _heatmap_customdata(
     long_frame, iv_grid, strike_grid, moneyness_grid, iv_source=None,
 ):
-    """Per-cell hover fields: strike, [source], [value type], then K/S."""
+    """Per-cell hover fields: strike, [source], [value type], then K/F."""
     fields = [strike_grid.to_numpy(dtype=float)]
     strike_hover = "Strike: %{hovertext}<br>"
     source_hover = ""
@@ -306,8 +318,8 @@ def make_iv_heatmap(
 ) -> go.Figure:
     """Create a moneyness-by-expiry heatmap without filling IV itself.
 
-    Each expiry is its own trace, with cell edges at its own K/S, on one
-    shared colour axis. ``moneyness_range`` (low, high) sets the K/S axis and
+    Each expiry is its own trace, with cell edges at its own K/F, on one
+    shared colour axis. ``moneyness_range`` (low, high) sets the K/F axis and
     its ticks; the axis reaches further only to show the end cells whole.
     Without it the axis follows the cells.
     """
@@ -326,7 +338,7 @@ def make_iv_heatmap(
 
     hovertemplate = (
         "%{text}<br>"
-        f"K / S: %{{customdata[{moneyness_index}]:.4f}}<br>"
+        f"K / F: %{{customdata[{moneyness_index}]:.4f}}<br>"
         + strike_hover
         + source_hover
         + value_type_hover
@@ -395,7 +407,7 @@ def make_iv_surface_figure(
 ) -> go.Figure:
     """Create a 3D IV surface from the same rectangular frame as the heatmap.
 
-    ``moneyness_range`` (low, high) sets the K/S axis span and its ticks;
+    ``moneyness_range`` (low, high) sets the K/F axis span and its ticks;
     without it the axis follows the grid.
     """
     _require_columns(long_frame, _LONG_FRAME_COLUMNS, "long_frame")
@@ -679,7 +691,9 @@ def _add_band_trace(figure, x, low, high, color, name, legendgroup, showlegend):
 def make_smile_figure(
     long_frame: pd.DataFrame, selected_expiries=None, iv_source=None,
 ) -> go.Figure:
-    """Create one IV smile trace per selected expiry.
+    """Create one IV smile trace per selected expiry, against its K/F.
+
+    Expiries without a forward are left out.
 
     When the frame has band_low/band_high columns, each smile also gets a
     shaded bid-ask IV display band, drawn beneath its line.
@@ -693,7 +707,9 @@ def make_smile_figure(
         "#38BDF8", "#FB923C", "#C084FC", "#34D399", "#F472B6",
         "#FACC15", "#818CF8", "#2DD4BF", "#F87171", "#A3E635",
     ]
-    for expiry_index, tau in enumerate(sorted(long_frame["tau"].dropna().unique())):
+    # An expiry without a forward has no K/F and draws no smile.
+    placed = long_frame[np.isfinite(long_frame["forward_price"].to_numpy(dtype=float))]
+    for expiry_index, tau in enumerate(sorted(placed["tau"].dropna().unique())):
         if selected is not None and tau not in selected:
             continue
         smile = long_frame[long_frame["tau"] == tau].sort_values("moneyness")
@@ -744,7 +760,7 @@ def make_smile_figure(
                 connectgaps=False,
                 hovertemplate=(
                     "%{text}<br>"
-                    "K / S: %{x:.4f}<br>"
+                    "K / F: %{x:.4f}<br>"
                     + strike_hover
                     + source_hover
                     + f"{_iv_label(iv_source)}: %{{y:.2%}}"
@@ -757,7 +773,7 @@ def make_smile_figure(
     if observed_moneyness:
         lower = np.log10(min(observed_moneyness))
         upper = np.log10(max(observed_moneyness))
-        # Pad by 5% of the log span, and at least 1% in K/S.
+        # Pad by 5% of the log span, and at least 1% in K/F.
         padding = max((upper - lower) * 0.05, np.log10(1.01))
         x_range = [lower - padding, upper + padding]
     else:
@@ -827,7 +843,7 @@ def make_atm_term_structure_figure(
             "%{text}<br>"
             f"{_iv_label(iv_source)}: %{{y:.2%}}<br>"
             "Strike: %{hovertext}<br>"
-            "K / S: %{customdata[1]:.4f}<br>"
+            "K / F: %{customdata[1]:.4f}<br>"
             "ATM distance: %{customdata[2]:.2%}<br>"
             "selection: %{customdata[3]}"
             + source_hover
