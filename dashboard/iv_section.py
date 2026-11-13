@@ -6,7 +6,7 @@ Each tab is drawn by its own view module: surface, smiles, term structure.
 import numpy as np
 import streamlit as st
 
-from options_analytics import iv_source as iv_sources
+from options_analytics import iv_source as iv_sources, visualization
 from options_analytics.iv_source import IV_SOURCES, iv_source_long_frame
 
 from dashboard import smile_view, surface_view, term_structure_view
@@ -109,7 +109,8 @@ def _no_forward_note(frame):
     if missing.empty:
         return
     labels = ", ".join(
-        missing["expiry_datetime"].dt.strftime("%Y-%m-%d").fillna("unknown expiry")
+        visualization.expiry_label(row.tau, row.expiry_datetime)
+        for row in missing.itertuples(index=False)
     )
     st.info(f"No forward reported for {labels}; left off the moneyness charts.")
 

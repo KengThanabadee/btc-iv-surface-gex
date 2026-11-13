@@ -156,16 +156,21 @@ def _require_columns(frame: pd.DataFrame, required: set[str], name: str) -> None
         raise ValueError(f"{name} is missing required columns: {missing}")
 
 
-def _format_expiry_label(tau, expiry_datetime=pd.NaT) -> str:
-    if pd.isna(expiry_datetime):
-        return f"tau={tau:g}"
+def expiry_label(tau, expiry_datetime=pd.NaT) -> str:
+    """Label for one expiry: its UTC date, or ``tau=`` without metadata.
 
-    timestamp = pd.Timestamp(expiry_datetime)
-    if timestamp.tzinfo is None:
-        timestamp = timestamp.tz_localize("UTC")
+    A sub-day expiry (``tau`` under one day on ACT/365) carries ``<1d``.
+    """
+    if pd.isna(expiry_datetime):
+        label = f"tau={tau:g}"
     else:
-        timestamp = timestamp.tz_convert("UTC")
-    return timestamp.strftime("%Y-%m-%d")
+        timestamp = pd.Timestamp(expiry_datetime)
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.tz_localize("UTC")
+        else:
+            timestamp = timestamp.tz_convert("UTC")
+        label = timestamp.strftime("%Y-%m-%d")
+    return f"{label} <1d" if tau < 1 / DAYS_PER_YEAR else label
 
 
 def _expiry_labels(frame: pd.DataFrame, taus) -> list[str]:
@@ -179,7 +184,7 @@ def _expiry_labels(frame: pd.DataFrame, taus) -> list[str]:
             ].dropna()
             if not values.empty:
                 expiry_datetime = values.iloc[0]
-        labels.append(_format_expiry_label(tau, expiry_datetime))
+        labels.append(expiry_label(tau, expiry_datetime))
     return labels
 
 
@@ -843,6 +848,7 @@ def make_atm_term_structure_figure(
             f"<br>bid–ask display band: %{{customdata[{low_index}]:.2%}}"
             f" – %{{customdata[{low_index + 1}]:.2%}}"
         )
+    sub_day = (data["tau"].to_numpy(dtype=float) < 1 / DAYS_PER_YEAR)
     trace = go.Scatter(
         x=data["tau"].to_numpy(dtype=float),
         y=data["iv"].to_numpy(dtype=float),
@@ -850,6 +856,9 @@ def make_atm_term_structure_figure(
         customdata=customdata,
         mode="lines+markers",
         line=dict(width=2, color=color),
+        # Sub-day points are redrawn hollow below; the line's own marker for
+        # them is hidden, so the legend icon and every other marker stay as is.
+        marker=dict(color=color, opacity=(~sub_day).astype(float)),
         name=f"ATM {_iv_label(iv_source)}",
         connectgaps=False,
         hovertemplate=(
@@ -869,6 +878,17 @@ def make_atm_term_structure_figure(
             figure, data["tau"], data["band_low"], data["band_high"], color,
             name="bid–ask IV (display band)", legendgroup="band", showlegend=True,
         )
+    if sub_day.any():
+        # Sub-day expiries are hollow: their vol is noisy, so read with care.
+        figure.add_trace(go.Scatter(
+            x=data["tau"].to_numpy(dtype=float)[sub_day],
+            y=data["iv"].to_numpy(dtype=float)[sub_day],
+            mode="markers",
+            marker=dict(symbol="circle-open", color=color, line=dict(width=2)),
+            showlegend=False,
+            hoverinfo="skip",
+            connectgaps=False,
+        ))
     figure.add_trace(trace)
     figure.update_layout(
         height=430,

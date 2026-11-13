@@ -296,7 +296,7 @@ def test_smile_selection_preserves_observations_and_other_views(monkeypatch):
         dates[tau].strftime("%Y-%m-%d") for tau in ordered_expiries
     ]
     assert [box.label for box in smile_boxes(app)] == [
-        dates[tau].strftime("%Y-%m-%d") for tau in ordered_expiries
+        visualization.expiry_label(tau, dates[tau]) for tau in ordered_expiries
     ]
     expected_defaults = [
         tau for tau in ordered_expiries
@@ -503,7 +503,7 @@ def test_all_views_follow_the_raw_deribit_chain(monkeypatch):
                                expected_atm.iv, equal_nan=True)
     assert sum(int(metric.value.replace(",", "")) for metric in app.metric) == result.iv_surface.size
     for trace in _line_traces(figures["make_smile_figure"]):
-        tau = next(t for t in result.expiries if dates[t].strftime("%Y-%m-%d") == trace.name)
+        tau = next(t for t in result.expiries if visualization.expiry_label(t, dates[t]) == trace.name)
         np.testing.assert_allclose(trace.y, result.iv_surface[result.expiries.index(tau)], equal_nan=True)
     heatmap = figures.pop("make_iv_heatmap")
     app.segmented_control(key="surface_view").set_value("3D").run()
@@ -833,3 +833,15 @@ def test_quote_midpoint_labels_its_own_iv_as_observed():
     assert caption == (
         "Observed IV only · no interpolation · blank where no contract was solved"
     )
+
+
+def test_atm_details_and_smile_picker_label_expiries_with_the_sub_day_mark():
+    app = _app()
+    assert not app.exception
+    (expander,) = [e for e in app.expander if e.label == "ATM selection details"]
+    details = expander.dataframe[0].value
+    expiry = details["expiry"]
+    assert expiry.map(lambda value: isinstance(value, str)).all()
+    assert expiry[expiry.str.startswith("2026-10-16")].tolist() == ["2026-10-16 <1d"]
+    assert not expiry.drop(expiry.index[expiry.str.startswith("2026-10-16")]).str.contains("<1d").any()
+    assert "2026-10-16 <1d" in [box.label for box in smile_boxes(app)]

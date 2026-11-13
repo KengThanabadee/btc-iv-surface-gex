@@ -1,5 +1,6 @@
 """ATM term structure: ATM IV, the IV at each expiry's forward, across expiries."""
 
+import pandas as pd
 import streamlit as st
 
 from options_analytics import visualization
@@ -33,8 +34,12 @@ def term_structure_view(frame, iv_source):
             "finite strike on both sides it stays missing. Bracket width is "
             "ln(upper / lower). Maturity spacing uses tau in years."
         )
+        details = atm_frame.assign(expiry=[
+            visualization.expiry_label(row.tau, getattr(row, "expiry_datetime", pd.NaT))
+            for row in atm_frame.itertuples(index=False)
+        ])
         st.dataframe(
-            atm_frame.rename(columns={"expiry_datetime": "Expiry (UTC)"}),
+            details.rename(columns={"expiry_datetime": "Expiry (UTC)"}),
             hide_index=True,
             width="stretch",
         )

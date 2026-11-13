@@ -162,7 +162,10 @@ Below the selector, three tabs hold the IV charts: **IV surface**, **IV
 smiles** and **ATM term structure**. All IV tooltips show the expiry date in
 UTC, time to expiry in days (`tau × 365`) at the snapshot time and the strike
 in USD with thousands separators; the Heatmap, 3D surface and smile tooltips
-also show the expiry's forward.
+also show the expiry's forward. An expiry under one day to expiry at capture
+(`tau < 1 / 365`) carries `<1d` after its label on every chart, the smile
+picker and the ATM details, and draws as a hollow marker on the ATM term
+structure; it stays in every chart.
 
 Each expiry has one **forward** `F`: the median of the finite, positive
 `underlying_price` its contracts report. Every contract of an expiry reports

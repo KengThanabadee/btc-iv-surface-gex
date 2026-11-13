@@ -12,7 +12,9 @@ from options_analytics.surface_transforms import (
     atm_term_structure_frame,
     surface_to_long_frame,
 )
+from options_analytics.chain import DAYS_PER_YEAR
 from options_analytics.visualization import (
+    expiry_label,
     make_iv_heatmap,
     make_iv_surface_figure,
     make_smile_figure,
@@ -1176,3 +1178,49 @@ def test_a_cell_missing_from_a_row_keeps_its_own_moneyness_position():
 
     assert np.isfinite(x).all()
     assert x[1, 2] == pytest.approx(110 / 104.0)
+
+
+def test_expiry_label_marks_only_expiries_under_one_day():
+    stamp = "2026-10-16T08:00:00Z"
+    one_day = 1 / DAYS_PER_YEAR
+    assert expiry_label(one_day, stamp) == "2026-10-16"
+    assert expiry_label(np.nextafter(one_day, 0), stamp) == "2026-10-16 <1d"
+    assert expiry_label(0.002) == "tau=0.002 <1d"
+    assert expiry_label(0.25) == "tau=0.25"
+
+
+def _sub_day_frame():
+    return surface_to_long_frame(
+        [[0.30, 0.25, 0.28], [0.35, 0.33, 0.34]],
+        [0.5 / DAYS_PER_YEAR, 0.25], [90, 100, 110], 100,
+        expiry_datetimes=["2026-10-16T08:00:00Z", "2027-01-29T08:00:00Z"],
+        forward_prices=[100, 101],
+    )
+
+
+def test_a_sub_day_expiry_carries_the_mark_in_ticks_legend_and_hover():
+    frame = _sub_day_frame()
+    heatmap = make_iv_heatmap(frame)
+    assert list(heatmap.layout.yaxis.ticktext) == ["2026-10-16 <1d", "2027-01-29"]
+    assert "Expiry (UTC): 2026-10-16 <1d<br>" in heatmap.data[0].text[0][0]
+    assert "<1d" not in heatmap.data[1].text[0][0]
+    smiles = make_smile_figure(frame)
+    assert [trace.name for trace in smiles.data] == ["2026-10-16 <1d", "2027-01-29"]
+    assert "Expiry (UTC): 2026-10-16 <1d<br>" in smiles.data[0].text[0]
+    surface = make_iv_surface_figure(frame)
+    assert "<1d" in surface.layout.scene.yaxis.ticktext[0]
+    atm = make_atm_term_structure_figure(atm_term_structure_frame(frame))
+    assert list(atm.layout.xaxis.ticktext) == ["2026-10-16 <1d", "2027-01-29"]
+    assert "Expiry (UTC): 2026-10-16 <1d<br>" in atm.data[-1].text[0]
+
+
+def test_a_sub_day_expiry_is_a_hollow_marker_on_the_atm_term_structure():
+    figure = make_atm_term_structure_figure(atm_term_structure_frame(_sub_day_frame()))
+    hollow, line = figure.data[-2:]
+    assert hollow.marker.symbol == "circle-open"
+    assert hollow.x.tolist() == [0.5 / DAYS_PER_YEAR]
+    assert hollow.hoverinfo == "skip" and hollow.showlegend is False
+    # The line keeps one filled marker style; its sub-day point is hidden
+    # under the hollow one so the legend icon stays filled.
+    assert line.marker.symbol is None
+    assert list(line.marker.opacity) == [0.0, 1.0]

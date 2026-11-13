@@ -12,7 +12,7 @@ from dashboard.state import widget_default
 
 def smile_view(frame, snapshot_id, iv_source):
     expiry_labels = {
-        row.tau: row.expiry_datetime.strftime("%Y-%m-%d")
+        row.tau: visualization.expiry_label(row.tau, row.expiry_datetime)
         for row in frame[["tau", "expiry_datetime"]]
         .dropna()
         .drop_duplicates("tau")
@@ -29,7 +29,7 @@ def smile_view(frame, snapshot_id, iv_source):
         selected_expiries = [
             tau for tau in available_expiries
             if st.checkbox(
-                expiry_labels.get(tau, f"tau={tau:g}"),
+                expiry_labels.get(tau, visualization.expiry_label(tau)),
                 value=widget_default(
                     smile_key(snapshot_id, tau),
                     tau in finite_expiries[:3],
