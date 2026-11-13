@@ -210,24 +210,27 @@ Three controls sit in a row above the chart:
   stays a row in every range. A cell beyond an expiry's own listed strikes is
   filled from the expiries around it when they list that moneyness, and stays
   blank otherwise.
-- **Heatmap values**: **Surface** (default) or **Observed** (**Deribit
-  mark** under Exchange mark), shown only in the Heatmap view; it keeps its
-  value while 3D is shown.
+- **Heatmap values**: **Interpolated** (default; the observed values plus the
+  cells our fill adds) or **Observed** (only values from listed contracts),
+  the same two names under every IV source. It shows only in the Heatmap view
+  and keeps its value while 3D is shown.
 
 The Heatmap colours IV across moneyness (`K / F`) and expiry, with
-expiry rows of equal height ordered by maturity. In Surface mode observed
+expiry rows of equal height ordered by maturity. In Interpolated mode observed
 values are preserved, supported gaps are filled by 2D total-variance
-interpolation, and unsupported cells stay blank; Observed mode shows solved IV
-only. The 3D view shows the same interpolated values with numerical time to
+interpolation, and unsupported cells stay blank; Observed mode shows
+listed contracts' IV only (Deribit mark IV under Exchange mark, solved IV
+under Quote midpoint). The 3D view shows the same interpolated values with numerical time to
 expiry spacing the maturities, and orange points mark the original observed
 OTM IV (lifted slightly above the mesh for visibility; hover reports
 their original IV). It switches to a compact layout when its width is below
 700px.
 
 A caption above the chart counts the observed, interpolated and blank cells in
-the visible range and prints its `K / F` bounds to two decimals; a one-line caption under it names the fill, and the
-**Surface interpolation** expander explains it. Hover distinguishes Observed,
-Interpolated and Missing cells, with `2D linear total variance` as the
+the visible range and prints its `K / F` bounds to two decimals, e.g. "294 observed · 203 interpolated · 6
+blank. K / F: 0.80–1.20."; a one-line caption under it names the fill, and the
+**Surface interpolation** expander explains it. Hover's "Surface value" line distinguishes Observed,
+Interpolated and Missing cells under every IV source, with `2D linear total variance` as the
 interpolated value source.
 
 One surface is built per snapshot and IV source, from every original finite
@@ -324,7 +327,8 @@ The settings are:
   listed reopens against the file's own snapshot;
 - `signs`: `call` and `put` → `+1` (customer sells) or `−1` (customer buys);
 - `gex_view` (`Net`/`Gross`), `iv_source`, `heatmap_values`
-  (`Surface`/`Observed`) and `surface_view` (`Heatmap`/`3D`).
+  (`Interpolated`/`Observed`; files saved with `Surface` reopen as
+  `Interpolated`) and `surface_view` (`Heatmap`/`3D`).
 
 Saved files accept only the dashboard's own choices, and every setting is
 required. Files of format version 1, which stored the

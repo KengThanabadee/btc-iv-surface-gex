@@ -14,7 +14,12 @@ import pandas as pd
 from options_analytics.deribit import parse_deribit_snapshot
 from options_analytics.iv_source import IV_SOURCES
 from options_analytics.positioning import GEX_MODES, strike_zoom_bounds
-from options_analytics.surface_transforms import HEATMAP_VALUES, MONEYNESS_RANGES, SURFACE_VIEWS
+from options_analytics.surface_transforms import (
+    HEATMAP_VALUES,
+    LEGACY_HEATMAP_VALUES,
+    MONEYNESS_RANGES,
+    SURFACE_VIEWS,
+)
 
 
 FILE_FORMAT = "btc-options-analysis"
@@ -168,7 +173,10 @@ def _read_settings(stored, chain) -> dict:
             stored["moneyness_range"], tuple(MONEYNESS_RANGES), "moneyness_range"
         ),
         "heatmap_values": _read_choice(
-            stored["heatmap_values"], HEATMAP_VALUES, "heatmap_values"
+            LEGACY_HEATMAP_VALUES.get(stored["heatmap_values"], stored["heatmap_values"])
+            if isinstance(stored["heatmap_values"], str)
+            else stored["heatmap_values"],
+            HEATMAP_VALUES, "heatmap_values",
         ),
         "smile_expiries": _read_expiries(stored["smile_expiries"], chain, "smile_expiries"),
         "surface_view": _read_choice(stored["surface_view"], SURFACE_VIEWS, "surface_view"),

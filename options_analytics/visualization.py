@@ -310,9 +310,7 @@ def _heatmap_customdata(
         fields.append(source_grid.to_numpy())
     if has_value_type:
         value_type_grid = long_frame.assign(
-            surface_value_type=long_frame["surface_value_type"].replace(
-                "Observed", observed_label(iv_source)
-            )
+            surface_value_type=long_frame["surface_value_type"]
         ).pivot(
             index="tau", columns="strike", values="surface_value_type"
         ).reindex(index=iv_grid.index, columns=iv_grid.columns)
@@ -534,7 +532,7 @@ def make_iv_surface_figure(
                     "Value source" if value_type_hover else "IV from"
                 ) if source_hover else None,
                 source=getattr(row, "source", f"{observed_label(iv_source)} IV"),
-                value_type=observed_label(iv_source) if value_type_hover else None,
+                value_type="Observed" if value_type_hover else None,
                 iv_label=_iv_label(iv_source),
             )
             for maturity, row, iv in zip(

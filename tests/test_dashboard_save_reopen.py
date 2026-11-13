@@ -200,7 +200,7 @@ def test_reopening_another_snapshot_switches_the_page_and_controls_keep_working(
         "gex_view": "Net",
         "iv_source": "Exchange mark",
         "moneyness_range": "All listed",
-        "heatmap_values": "Surface",
+        "heatmap_values": "Interpolated",
         "smile_expiries": [expiries[3]],
         "surface_view": "Heatmap",
     })

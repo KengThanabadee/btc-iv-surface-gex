@@ -606,7 +606,7 @@ def test_3d_surface_uses_same_values_and_true_tau_axis_as_heatmap():
     assert "Surface value: Observed" in observed.text[0]
 
 
-def test_exchange_mark_cells_are_labelled_deribit_mark():
+def test_exchange_mark_cells_are_labelled_observed_in_hover():
     frame = _with_filled_gap(
         surface_to_long_frame(
             [[0.30, np.nan, 0.50], [0.25, 0.35, 0.45]],
@@ -623,10 +623,10 @@ def test_exchange_mark_cells_are_labelled_deribit_mark():
     )
 
     heatmap = make_iv_heatmap(frame, iv_source="Exchange mark").data[0]
-    assert heatmap.customdata[0][0].tolist() == [90.0, "Put", "Deribit mark", 0.9]
+    assert heatmap.customdata[0][0].tolist() == [90.0, "Put", "Observed", 0.9]
     surface, markers = make_iv_surface_figure(frame, iv_source="Exchange mark").data
     assert markers.name == "Deribit mark IV"
-    assert "Surface value: Deribit mark" in markers.text[0]
+    assert "Surface value: Observed" in markers.text[0]
     assert "Surface value: Interpolated" in surface.text[0][1]
 
     quote = make_iv_surface_figure(frame, iv_source="Quote midpoint").data[1]

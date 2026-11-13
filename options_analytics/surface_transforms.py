@@ -20,7 +20,9 @@ DEFAULT_MONEYNESS_RANGE = "Wide"
 # expiries about half a day apart, so gaps borrow from their own expiry first.
 STRIKE_TIME_SCALE = 8.0
 # IV chart view choices; the dashboard and saved analyses share them.
-HEATMAP_VALUES = ("Surface", "Observed")
+HEATMAP_VALUES = ("Interpolated", "Observed")
+# Heatmap values a saved analysis stored under an earlier name.
+LEGACY_HEATMAP_VALUES = {"Surface": "Interpolated"}
 SURFACE_VIEWS = ("Heatmap", "3D")
 
 _LONG_FRAME_COLUMNS = {"tau", "strike", "iv", "forward_price", "moneyness"}

@@ -34,7 +34,7 @@ _SURFACE_LAYOUT_CSS = """<style>
 
 
 HEATMAP, VIEW_3D = SURFACE_VIEWS
-SURFACE_VALUES, OBSERVED_VALUES = HEATMAP_VALUES
+INTERPOLATED_VALUES, OBSERVED_VALUES = HEATMAP_VALUES
 
 
 def surface_caption(iv_source):
@@ -79,27 +79,25 @@ def surface_view(frame, iv_source):
             heatmap_values = _choice(
                 "Heatmap values", HEATMAP_VALUES, HEATMAP_VALUES_KEY,
                 help=(
-                    "Surface uses 2D total-variance interpolation. "
+                    "Interpolated shows the observed values plus the cells "
+                    "our 2D total-variance fill adds. Observed shows only "
                     + (
-                        "Observed shows solved market IV"
+                        "solved market IV from listed contracts"
                         if label == "Observed"
-                        else "Deribit mark shows the mark IV Deribit reports"
+                        else "the mark IV Deribit reports for listed contracts"
                     )
-                    + " without interpolation."
-                ),
-                format_func=lambda value: (
-                    label if value == OBSERVED_VALUES else value
+                    + ", without interpolation."
                 ),
             )
         observed_only = heatmap_values == OBSERVED_VALUES
         if observed_only:
             surface_frame = observed_surface_frame(surface_frame)
-        st.caption(visible_range_summary(surface_frame, moneyness, iv_source))
+        st.caption(visible_range_summary(surface_frame, moneyness))
         _heatmap_chart(surface_frame, iv_source, moneyness)
     else:
         observed_only = False
         keep_widget_values([HEATMAP_VALUES_KEY])
-        st.caption(visible_range_summary(surface_frame, moneyness, iv_source))
+        st.caption(visible_range_summary(surface_frame, moneyness))
         _surface_3d_chart(surface_frame, iv_source, moneyness)
     st.caption(
         observed_caption(iv_source) if observed_only else surface_caption(iv_source)
@@ -138,13 +136,11 @@ def _interpolation_notes():
         )
 
 
-def visible_range_summary(frame, moneyness, iv_source):
+def visible_range_summary(frame, moneyness):
     counts = frame["surface_value_type"].value_counts()
-    label = iv_sources.observed_label(iv_source)
-    label = "observed" if label == "Observed" else label
     return (
         "Visible range: "
-        f"{counts.get('Observed', 0):,} {label} · "
+        f"{counts.get('Observed', 0):,} observed · "
         f"{counts.get('Interpolated', 0):,} interpolated · "
         f"{counts.get('Missing', 0):,} blank. "
         f"K / F: {moneyness[0]:.2f}–{moneyness[1]:.2f}."

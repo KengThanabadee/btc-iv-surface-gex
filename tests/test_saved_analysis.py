@@ -156,6 +156,14 @@ def test_invalid_files_raise_value_error(snapshot, change):
         saved_analysis.open_analysis(_corrupt(snapshot, chain, change))
 
 
+def test_files_saved_with_the_old_surface_heatmap_value_reopen_as_interpolated(snapshot):
+    chain = parse_deribit_snapshot(snapshot)
+    opened = saved_analysis.open_analysis(
+        _corrupt(snapshot, chain, lambda s: s["settings"].update(heatmap_values="Surface"))
+    )
+    assert opened.settings["heatmap_values"] == "Interpolated"
+
+
 @pytest.mark.parametrize("raw", [b"\xff\xfe", b"not json", b"[]", "{}"])
 def test_unreadable_files_raise_value_error(raw):
     with pytest.raises(ValueError):

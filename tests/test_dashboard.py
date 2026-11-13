@@ -233,11 +233,11 @@ def test_dashboard_opens_on_exchange_mark_without_rate_inputs(monkeypatch):
     assert len(app.get("plotly_chart")) == 4
     assert app.segmented_control(key="surface_view").value == "Heatmap"
     assert app.segmented_control(key="moneyness_range").value == "Wide"
-    assert app.segmented_control(key="heatmap_view").value == "Surface"
-    assert app.segmented_control(key="heatmap_view").options == ["Surface", "Deribit mark"]
+    assert app.segmented_control(key="heatmap_view").value == "Interpolated"
+    assert app.segmented_control(key="heatmap_view").options == ["Interpolated", "Observed"]
     assert [tab.label for tab in app.tabs] == ["IV surface", "IV smiles", "ATM term structure"]
     assert any(
-        "438 Deribit mark · 342 interpolated · 158 blank" in caption.value
+        "438 observed · 342 interpolated · 158 blank" in caption.value
         for caption in app.caption
     )
     assert any("Deribit BTC · Frozen snapshot:" in caption.value for caption in app.caption)
@@ -246,14 +246,14 @@ def test_dashboard_opens_on_exchange_mark_without_rate_inputs(monkeypatch):
     assert not app.exception
     assert app.segmented_control(key="heatmap_view").value == "Observed"
     assert any(
-        "438 Deribit mark · 0 interpolated · 500 blank" in caption.value
+        "438 observed · 0 interpolated · 500 blank" in caption.value
         for caption in app.caption
     )
 
     app.segmented_control(key="moneyness_range").set_value("All listed").run()
     assert not app.exception
     assert any(
-        "468 Deribit mark · 0 interpolated · 613 blank" in caption.value
+        "468 observed · 0 interpolated · 613 blank" in caption.value
         for caption in app.caption
     )
 
@@ -262,7 +262,7 @@ def test_dashboard_opens_on_exchange_mark_without_rate_inputs(monkeypatch):
     assert len(app.get("plotly_chart")) == 5
     assert not [c for c in app.segmented_control if c.key == "heatmap_view"]
     assert any(
-        "468 Deribit mark · 356 interpolated · 257 blank" in caption.value
+        "468 observed · 356 interpolated · 257 blank" in caption.value
         for caption in app.caption
     )
 
@@ -823,7 +823,7 @@ def test_quote_midpoint_labels_its_own_iv_as_observed():
     app = _app()
     app.segmented_control(key="iv_source").set_value("Quote midpoint").run()
     assert not app.exception
-    assert app.segmented_control(key="heatmap_view").options == ["Surface", "Observed"]
+    assert app.segmented_control(key="heatmap_view").options == ["Interpolated", "Observed"]
     assert any(" observed · " in caption.value for caption in app.caption)
     caption, _, _ = _notes_after_chart(_tab(app, "IV smiles"))
     assert caption.startswith("Observed Quote midpoint OTM IV · all strikes")
