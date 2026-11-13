@@ -290,7 +290,7 @@ def atm_term_structure_frame(
     When the frame has band_low/band_high columns, the chosen strikes' band
     edges come along, averaged like IV; an edge missing on any averaged
     strike stays missing. A ``source`` column comes along too: the chosen
-    strikes' Combined IV labels, joined with " / " when averaged strikes
+    strikes' OTM IV labels, joined with " / " when averaged strikes
     differ.
     """
     _require_columns(long_frame, _ATM_INPUT_COLUMNS, "long_frame")

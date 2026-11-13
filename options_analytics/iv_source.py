@@ -95,51 +95,39 @@ def contract_iv(
     raise ValueError(f"iv_source must be one of {IV_SOURCES}, got {iv_source!r}")
 
 
-def combine_call_put_iv(call_iv, put_iv, strikes, spot_price):
-    """Apply the spot-based Combined IV rule to aligned Call and Put IV grids.
+def select_otm_iv(call_iv, put_iv, strikes, forward_prices):
+    """Pick the out-of-the-money IV at every cell of aligned Call and Put IV grids.
 
-    Within 2% of spot the Call and Put IV are averaged, or the one present is
-    used; outside it only the out-of-the-money side counts, so a strike whose
-    OTM side has no IV stays missing. Returns the Combined IV grid and a same-shaped grid of source labels.
+    The Put is used for strikes below the expiry's forward and the Call at or
+    above it, with no averaging zone. An in-the-money quote is mostly
+    intrinsic value, so its IV is spread noise: a strike whose OTM side has no
+    IV stays missing, and so does every strike of an expiry with no forward.
+    ``forward_prices`` is aligned with the expiry rows. Returns the OTM IV grid
+    and a same-shaped grid of labels: ``put``, ``call`` or ``missing``.
     """
     call_iv = np.asarray(call_iv, dtype=float)
     put_iv = np.asarray(put_iv, dtype=float)
-    combined_iv = np.full(call_iv.shape, np.nan)
+    strikes = np.asarray(strikes, dtype=float)
+    forwards = np.asarray(forward_prices, dtype=float)
+    otm_iv = np.full(call_iv.shape, np.nan)
     source_grid = np.full(call_iv.shape, "missing", dtype=object)
-    for i in range(call_iv.shape[0]):
+    for i, forward in enumerate(forwards):
+        if not np.isfinite(forward):
+            continue
         for j, strike in enumerate(strikes):
-            call_value = call_iv[i, j]
-            put_value = put_iv[i, j]
-            call_finite = np.isfinite(call_value)
-            put_finite = np.isfinite(put_value)
-            moneyness = strike / spot_price
-
-            if 0.98 <= moneyness <= 1.02:
-                if call_finite and put_finite:
-                    combined_iv[i, j] = (call_value + put_value) / 2
-                    source_grid[i, j] = "near_atm_average"
-                elif call_finite:
-                    combined_iv[i, j] = call_value
-                    source_grid[i, j] = "near_atm_call_only"
-                elif put_finite:
-                    combined_iv[i, j] = put_value
-                    source_grid[i, j] = "near_atm_put_only"
-            # The wings use only the out-of-the-money side: an in-the-money
-            # quote is mostly intrinsic value, so its IV is spread noise.
-            elif moneyness < 0.98:
-                if put_finite:
-                    combined_iv[i, j] = put_value
-                    source_grid[i, j] = "put"
-            elif call_finite:
-                combined_iv[i, j] = call_value
-                source_grid[i, j] = "call"
-
-    return combined_iv, source_grid
+            if strike < forward:
+                value, label = put_iv[i, j], "put"
+            else:
+                value, label = call_iv[i, j], "call"
+            if np.isfinite(value):
+                otm_iv[i, j] = value
+                source_grid[i, j] = label
+    return otm_iv, source_grid
 
 
 @dataclass(frozen=True)
 class IVSourceResult:
-    """Combined IV for one source, as expiry rows by strike columns."""
+    """OTM IV for one source, as expiry rows by strike columns."""
 
     iv_source: str
     iv_surface: np.ndarray
@@ -157,33 +145,16 @@ class IVSourceResult:
     listed: np.ndarray
 
 
-# Call/Put weights of each Combined IV label; the band reuses the line's weights.
-_LINE_WEIGHTS = {
-    "call": (1.0, 0.0),
-    "near_atm_call_only": (1.0, 0.0),
-    "put": (0.0, 1.0),
-    "near_atm_put_only": (0.0, 1.0),
-    "near_atm_average": (0.5, 0.5),
-}
+def _band_on_line_side(source_grid, call_grid, put_grid):
+    """Take each cell's band edge from the side the line uses there.
 
-
-def _blend_with_line_weights(source_grid, call_grid, put_grid):
-    """Blend side grids cell by cell with the line's Call/Put weights.
-
-    A side with nonzero weight but no value leaves the cell ``NaN``.
+    A cell whose line is missing, or whose side has no edge, stays ``NaN``.
     """
-    blended = np.full(call_grid.shape, np.nan)
-    for (i, j), label in np.ndenumerate(source_grid):
-        weights = _LINE_WEIGHTS.get(label)
-        if weights is None:
-            continue
-        call_weight, put_weight = weights
-        value = 0.0
-        for weight, side in ((call_weight, call_grid), (put_weight, put_grid)):
-            if weight:
-                value += weight * side[i, j]
-        blended[i, j] = value
-    return blended
+    return np.where(
+        source_grid == "put",
+        put_grid,
+        np.where(source_grid == "call", call_grid, np.nan),
+    ).astype(float)
 
 
 def _contract_grid(chain, values, flag, expiries, strikes):
@@ -254,7 +225,7 @@ def solve_bid_ask_iv(chain: pd.DataFrame) -> pd.DataFrame:
 def build_iv_source_surface(
     chain: pd.DataFrame, iv_source: str, bid_ask_iv: pd.DataFrame | None = None,
 ) -> IVSourceResult:
-    """Build the Combined IV surface from one IV source, never mixing sources.
+    """Build the OTM IV surface from one IV source, never mixing sources.
 
     ``bid_ask_iv`` is ``solve_bid_ask_iv(chain)`` for the same chain; pass it
     to reuse one bid/ask solve across sources, or leave it out to solve here.
@@ -265,19 +236,20 @@ def build_iv_source_surface(
     iv = contract_iv(data, iv_source, bid_ask_iv=bid_ask_iv)
     call_iv = _contract_grid(data, iv, "call", expiries, strikes)
     put_iv = _contract_grid(data, iv, "put", expiries, strikes)
-    combined, source_grid = combine_call_put_iv(call_iv, put_iv, strikes, spot_price)
+    forward_prices = _expiry_forwards(data, expiries)
+    otm_iv, source_grid = select_otm_iv(call_iv, put_iv, strikes, forward_prices)
     # The bid-ask band is a display band from our solver in both modes.
     band = {}
     for side in ("bid", "ask"):
         side_iv = bid_ask_iv[side].reindex(data.index)
-        band[side] = _blend_with_line_weights(
+        band[side] = _band_on_line_side(
             source_grid,
             _contract_grid(data, side_iv, "call", expiries, strikes),
             _contract_grid(data, side_iv, "put", expiries, strikes),
         )
     return IVSourceResult(
         iv_source=iv_source,
-        iv_surface=combined,
+        iv_surface=otm_iv,
         source_grid=source_grid,
         call_iv_surface=call_iv,
         put_iv_surface=put_iv,
@@ -286,13 +258,13 @@ def build_iv_source_surface(
         spot_price=spot_price,
         expiries=expiries,
         strikes=strikes,
-        forward_prices=_expiry_forwards(data, expiries),
+        forward_prices=forward_prices,
         listed=_listed_grid(data, expiries, strikes),
     )
 
 
 def iv_source_long_frame(result: IVSourceResult, expiry_datetimes=None) -> pd.DataFrame:
-    """Chart-ready long frame with Combined IV, its source labels and the band.
+    """Chart-ready long frame with OTM IV, its source labels and the band.
 
     A ``listed`` column marks the cells where the snapshot lists a contract.
     """

@@ -33,9 +33,8 @@ that button fetches; every other control reuses the loaded snapshot.
 
 The sidebar has two parts. **Saved analysis** holds Reopen analysis and Save
 analysis (see [Save and reopen](#save-and-reopen)). **Method notes** holds two
-expanders: **Combined IV coverage** counts the grid cells that are out of
-the money or averaged, one-sided near spot, and missing for the selected IV
-source;
+expanders: **OTM IV coverage** counts the grid cells that take the put,
+take the call, and are missing for the selected IV source;
 **Deribit pricing** states the USD conversion and the solver's forward rate.
 
 ## Reading each section
@@ -133,7 +132,7 @@ IV chart between two sources:
   removes 148 midpoints, all in the money.
 
 The selector changes only the IV charts, never OI or GEX, and reuses the
-loaded snapshot. Both sources follow the same Combined IV and ATM proxy rules;
+loaded snapshot. Both sources follow the same OTM IV and ATM proxy rules;
 a contract whose selected-source IV is unusable is missing, never filled from
 the other source. Hover names the IV source beside each IV value.
 
@@ -142,20 +141,22 @@ spot and each contract's reported forward `F` sets `R = ln(F / X) / T`, so no
 rate is chosen and the result need not equal Exchange mark IV. A solved IV must
 reprice the USD midpoint within $0.01, or it counts as missing.
 
-**Combined IV** puts Calls and Puts on one expiry × strike grid. Selection is
-spot-based:
+**OTM IV** puts the out-of-the-money option of each strike on one expiry ×
+strike grid. Selection follows the expiry's forward `F`, with no averaging
+zone:
 
-- below `K / S = 0.98`, Put IV only;
-- from `0.98` through `1.02`, average the same-strike Call and Put IV when
-  both are available, otherwise use the side that is, labelled one-sided;
-- above `K / S = 1.02`, Call IV only.
+- strikes below `F` (`K < F`) take the Put IV;
+- strikes at or above `F` (`K ≥ F`) take the Call IV.
 
-Outside `0.98–1.02` a strike whose out-of-the-money side has no IV stays
-missing; the in-the-money side is never used there. Its quote is mostly
+A strike whose out-of-the-money side has no IV stays missing, even when the
+other side has one; the in-the-money side is never used. Its quote is mostly
 intrinsic value, so a bid–ask spread many times its time value sets the IV,
 and on the frozen snapshot every such substitute in Quote midpoint had a bid
-below intrinsic and IVs up to about 189%. Tooltips say which side a value came
-from in plain words, for example "Call–Put average" or "Call only (no Put IV)".
+below intrinsic and IVs up to about 189%. An expiry with no forward has every
+cell missing. Tooltips say which side a value came from, "IV from: Put" or
+"IV from: Call". Exchange mark call and put IVs agree within 0.02 vol points,
+so the split leaves every Exchange mark cell unchanged from the old spot-based
+rule; under Quote midpoint it changes 44 cells, by at most 1.08 vol points.
 
 Below the selector, three tabs hold the IV charts: **IV surface**, **IV
 smiles** and **ATM term structure**. All IV tooltips show the expiry date in
@@ -216,7 +217,7 @@ values are preserved, supported gaps are filled by 2D total-variance
 interpolation, and unsupported cells stay blank; Observed mode shows solved IV
 only. The 3D view shows the same interpolated values with numerical time to
 expiry spacing the maturities, and orange points mark the original observed
-Combined IV (lifted slightly above the mesh for visibility; hover reports
+OTM IV (lifted slightly above the mesh for visibility; hover reports
 their original IV). It switches to a compact layout when its width is below
 700px.
 
@@ -252,18 +253,17 @@ re-validation.
 
 ### IV smiles
 
-The smiles show observed Combined IV across all strikes for the chosen
+The smiles show observed OTM IV across all strikes for the chosen
 expiries, keeping missing-value gaps and never using the surface
 interpolation. **Select expiries** opens an expiry checklist, independent of
 the OI expiries, that starts at the first three expiries with any IV.
 
 The shaded area is a **bid–ask IV display band**, in both IV source modes: our
 solver inverts each contract's bid and ask separately with the same forward
-rate, and the band blends those IVs with the line's Call/Put weights. In the
-`0.98–1.02` zone the lower edge is the mean of the Call and Put bid IVs and the
-upper edge the mean of their ask IVs; prices are never averaged, since a Call
-and a Put at one strike have very different prices but comparable IVs. The lower edge comes from the bid and the upper edge
-from the ask, so the band is wide where quotes are wide. It is drawn only where
+rate, and the band follows the line's put/call labels: below the forward both
+edges come from the Put, at or above it from the Call. The lower edge comes
+from the bid and the upper edge from the ask, so the band is wide where quotes
+are wide. It is drawn only where
 both edges exist; a point whose neighbours have no band is drawn as a short
 vertical bar, since a one-point shape has no width. Short-dated far OTM
 contracts often have no bid, so mark IV can show there with no shading. It is a
@@ -274,14 +274,13 @@ names the option the band belongs to, the same one as "IV from".
 ### ATM term structure
 
 The ATM term structure shows near-ATM IV across every expiry. Each expiry uses
-the nearest finite Combined IV within 2% of the forward in `K / F`, averaging
+the nearest finite OTM IV within 2% of the forward in `K / F`, averaging
 equally near
 strikes; expiries without one stay gaps, and a note under the chart counts
 them. Numerical maturity (`tau`) spaces the dates. The same bid–ask display
 band is shaded around the line: each expiry takes the band edges of its chosen
 strikes, averaged like IV, and an edge missing on any averaged strike stays
-missing. Hover names the option behind the line and band ("IV from"), usually
-the Call–Put average when the proxy strike sits within 2% of spot. The **Reading the
+missing. Hover names the option behind the line and band ("IV from"). The **Reading the
 bid–ask shading** expander explains the band, and
 the **ATM selection details** expander lists every expiry's status.
 
@@ -329,7 +328,7 @@ snapshot and settings.
   Fetched snapshots and saved analyses use the same envelope, so any number
   can be recomputed from what Deribit sent.
 - **Every step is visible.** USD conversion, time to expiry, IV solving
-  (Newton-Raphson with bisection fallback), Combined IV, Black-76 gamma, GEX
+  (Newton-Raphson with bisection fallback), OTM IV, Black-76 gamma, GEX
   and the 2D surface fill (linear interpolation on total variance) are
   computed from the snapshot. Only Exchange mark IV is taken from Deribit as
   reported.
@@ -399,7 +398,7 @@ Signatures and arguments are documented in docstrings.
   parsing, bid/ask mid and UTC timestamps.
 - `options_analytics.solver`: Black-Scholes pricing and the IV root finder.
 - `options_analytics.iv_source`: per-contract IV for each IV source, the
-  Combined IV rule and the bid–ask band.
+  OTM IV rule and the bid–ask band.
 - `options_analytics.surface_transforms`: the chart frame, the 2D surface
   interpolation, the ATM proxy and the dashboard's surface choices.
 - `options_analytics.positioning`: OI and GEX by strike, gamma, strike

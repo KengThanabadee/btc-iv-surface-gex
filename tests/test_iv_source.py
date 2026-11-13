@@ -6,8 +6,8 @@ import pytest
 from options_analytics import deribit
 from options_analytics.iv_source import (
     build_iv_source_surface,
-    combine_call_put_iv,
     contract_iv,
+    select_otm_iv,
 )
 from options_analytics.solver import bs_price
 
@@ -58,14 +58,15 @@ def test_quote_midpoint_iv_needs_both_bid_and_ask_iv(chain):
     assert np.isfinite(bid_ask.loc[used, "bid"]).all()
     assert np.isfinite(bid_ask.loc[used, "ask"]).all()
     # The 0.7-day 83,500 Put bids below intrinsic: its midpoint still solves
-    # on its own, but it is not used, so that near-spot cell is Call only.
+    # on its own, but it is not used. The strike is above the forward, so
+    # the line takes the Call anyway.
     put = chain[
         (chain["symbol"] == "BTC-16OCT26-83500-P")
     ].index[0]
     assert np.isnan(bid_ask.loc[put, "bid"]) and np.isnan(iv[put])
     result = build_iv_source_surface(chain, "Quote midpoint")
     row = chain.loc[put]
-    assert result.source_grid[_cell(result, row)] == "near_atm_call_only"
+    assert result.source_grid[_cell(result, row)] == "call"
 
 
 def test_every_quote_midpoint_line_point_has_a_band(chain):
@@ -90,7 +91,7 @@ def _contract(chain, flag, moneyness_test):
 
 
 @pytest.mark.parametrize("iv_source", ["Exchange mark", "Quote midpoint"])
-def test_both_sources_follow_the_combined_iv_rule(chain, iv_source):
+def test_both_sources_follow_the_otm_iv_rule(chain, iv_source):
     result = build_iv_source_surface(chain, iv_source)
     iv = contract_iv(chain, iv_source)
     keyed = {
@@ -100,23 +101,20 @@ def test_both_sources_follow_the_combined_iv_rule(chain, iv_source):
     spot = chain["index_price"].iloc[0]
     assert result.spot_price == spot
     assert result.iv_source == iv_source
-    checked = {"put": 0, "call": 0, "near_atm_average": 0}
+    checked = {"put": 0, "call": 0, "missing": 0}
     for i, tau in enumerate(result.expiries):
+        forward = result.forward_prices[i]
         for j, strike in enumerate(result.strikes):
-            call = keyed.get(("call", tau, strike), np.nan)
-            put = keyed.get(("put", tau, strike), np.nan)
-            moneyness = strike / spot
-            if 0.98 <= moneyness <= 1.02 and np.isfinite(call) and np.isfinite(put):
-                expected, label = (call + put) / 2, "near_atm_average"
-            elif moneyness < 0.98 and np.isfinite(put):
-                expected, label = put, "put"
-            elif moneyness > 1.02 and np.isfinite(call):
-                expected, label = call, "call"
+            flag = "put" if strike < forward else "call"
+            value = keyed.get((flag, tau, strike), np.nan)
+            if np.isfinite(value):
+                assert result.source_grid[i, j] == flag
+                assert result.iv_surface[i, j] == pytest.approx(value)
+                checked[flag] += 1
             else:
-                continue
-            assert result.source_grid[i, j] == label
-            assert result.iv_surface[i, j] == pytest.approx(expected)
-            checked[label] += 1
+                assert result.source_grid[i, j] == "missing"
+                assert np.isnan(result.iv_surface[i, j])
+                checked["missing"] += 1
     assert min(checked.values()) > 0
 
 
@@ -170,15 +168,13 @@ def _two_sided_pair(chain, moneyness_test):
 
 
 @pytest.mark.parametrize("iv_source", ["Exchange mark", "Quote midpoint"])
-def test_near_atm_band_blends_bid_with_bid_and_ask_with_ask(chain, iv_source):
-    call, put, (call_bid, call_ask, put_bid, put_ask) = _two_sided_pair(
-        chain, lambda m: (m >= 0.98) & (m <= 1.02)
-    )
+def test_call_band_uses_the_call_bid_and_ask(chain, iv_source):
+    call, put, (call_bid, call_ask, _, _) = _two_sided_pair(chain, lambda m: m > 1.1)
     result = build_iv_source_surface(chain, iv_source)
     i, j = _cell(result, call)
-    assert result.source_grid[i, j] == "near_atm_average"
-    assert result.band_low[i, j] == pytest.approx((call_bid + put_bid) / 2, abs=1e-4)
-    assert result.band_high[i, j] == pytest.approx((call_ask + put_ask) / 2, abs=1e-4)
+    assert result.source_grid[i, j] == "call"
+    assert result.band_low[i, j] == pytest.approx(call_bid, abs=1e-4)
+    assert result.band_high[i, j] == pytest.approx(call_ask, abs=1e-4)
 
 
 def test_wing_band_uses_the_line_side_bid_and_ask(chain):
@@ -190,13 +186,13 @@ def test_wing_band_uses_the_line_side_bid_and_ask(chain):
     assert result.band_high[i, j] == pytest.approx(put_ask, abs=1e-4)
 
 
-def test_band_is_missing_where_a_weighted_side_has_no_quote(chain):
-    call, put, _ = _two_sided_pair(chain, lambda m: (m >= 0.98) & (m <= 1.02))
+def test_band_is_missing_where_the_line_side_has_no_quote(chain):
+    call, put, _ = _two_sided_pair(chain, lambda m: m > 1.1)
     damaged = chain.copy()
     damaged.loc[damaged["symbol"] == call.symbol, "bid_price"] = np.nan
     result = build_iv_source_surface(damaged, "Exchange mark")
     i, j = _cell(result, call)
-    assert result.source_grid[i, j] == "near_atm_average"
+    assert result.source_grid[i, j] == "call"
     assert np.isnan(result.band_low[i, j])
     assert np.isfinite(result.band_high[i, j])
 
@@ -320,37 +316,46 @@ def test_a_shared_bid_ask_solve_gives_the_same_surface(chain, source):
     np.testing.assert_array_equal(shared.iv_surface, own.iv_surface)
 
 
-def test_combined_iv_blends_near_atm_and_prefers_otm_wings():
-    strikes = [95, 98, 100, 102, 105]
-    call_iv = [[0.21, 0.22, 0.24, 0.26, 0.28]]
-    put_iv = [[0.31, 0.32, 0.34, 0.36, 0.38]]
+def test_otm_iv_splits_at_the_forward_not_at_spot():
+    # Spot 100, forward 103: 101 and 102 sit between them, so they are puts.
+    strikes = [102.9, 103, 103.1, 101]
+    call_iv = [[0.21, 0.22, 0.23, 0.24]]
+    put_iv = [[0.31, 0.32, 0.33, 0.34]]
 
-    combined, source_grid = combine_call_put_iv(call_iv, put_iv, strikes, 100)
+    otm, source_grid = select_otm_iv(call_iv, put_iv, strikes, [103.0])
 
-    assert source_grid.tolist() == [[
-        "put", "near_atm_average", "near_atm_average", "near_atm_average", "call",
-    ]]
-    np.testing.assert_allclose(combined[0], [0.31, 0.27, 0.29, 0.31, 0.28])
+    assert source_grid.tolist() == [["put", "call", "call", "put"]]
+    np.testing.assert_allclose(otm[0], [0.31, 0.22, 0.23, 0.34])
 
 
-def test_combined_iv_wings_use_only_the_out_of_the_money_side():
+def test_otm_iv_missing_side_stays_blank_even_when_the_other_side_has_iv():
     strikes = [95, 100, 105, 110]
     # The only IV at 95 is a Call and at 105 a Put: both in the money.
     call_iv = [[0.20, np.nan, np.nan, np.nan]]
     put_iv = [[np.nan, 0.30, 0.40, np.nan]]
 
-    combined, source_grid = combine_call_put_iv(call_iv, put_iv, strikes, 100)
+    otm, source_grid = select_otm_iv(call_iv, put_iv, strikes, [102.0])
 
-    assert source_grid.tolist() == [[
-        "missing", "near_atm_put_only", "missing", "missing",
-    ]]
-    np.testing.assert_allclose(combined[0], [np.nan, 0.30, np.nan, np.nan])
+    assert source_grid.tolist() == [["missing", "put", "missing", "missing"]]
+    np.testing.assert_allclose(otm[0], [np.nan, 0.30, np.nan, np.nan])
 
 
-def test_quote_midpoint_wings_have_no_in_the_money_iv(chain):
+def test_otm_iv_row_without_a_forward_is_all_missing():
+    call_iv = [[0.2, 0.2], [0.2, 0.2]]
+    put_iv = [[0.3, 0.3], [0.3, 0.3]]
+
+    otm, source_grid = select_otm_iv(call_iv, put_iv, [95, 105], [100.0, np.nan])
+
+    assert source_grid.tolist() == [["put", "call"], ["missing", "missing"]]
+    assert np.isnan(otm[1]).all()
+
+
+def test_quote_midpoint_otm_side_follows_each_expiry_forward(chain):
     result = build_iv_source_surface(chain, "Quote midpoint")
-    moneyness = np.asarray(result.strikes) / result.spot_price
-    labels = set(result.source_grid[:, moneyness < 0.98].reshape(-1))
-    assert labels <= {"put", "missing"}
-    labels = set(result.source_grid[:, moneyness > 1.02].reshape(-1))
-    assert labels <= {"call", "missing"}
+    strikes = np.asarray(result.strikes)
+    for i, forward in enumerate(result.forward_prices):
+        below = set(result.source_grid[i, strikes < forward])
+        above = set(result.source_grid[i, strikes >= forward])
+        assert below <= {"put", "missing"}
+        assert above <= {"call", "missing"}
+

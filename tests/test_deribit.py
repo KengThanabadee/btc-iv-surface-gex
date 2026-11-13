@@ -59,7 +59,9 @@ def _one_contract():
 @pytest.mark.parametrize("flag", ["call", "put"])
 def test_usd_conversion_recovers_known_iv_with_own_solver(flag):
     raw, instrument, book = _one_contract()
-    spot, strike, sigma, rate = 100000, 100000, .45, .03
+    # The line takes the out-of-the-money side of the forward (about 101,400):
+    # the Put at 100,000 and the Call at 105,000.
+    spot, strike, sigma, rate = 100000, {"call": 105000, "put": 100000}[flag], .45, .03
     raw["requests"][2]["response"]["result"]["index_price"] = spot
     instrument["strike"] = strike
     instrument["option_type"] = flag

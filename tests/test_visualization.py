@@ -133,11 +133,11 @@ def test_source_grid_preserves_alignment_and_existing_output():
     )
     frame = surface_to_long_frame(
         *args, expiry_datetimes=metadata,
-        source_grid=[["call", "missing"], ["near_atm_put_only", "near_atm_average"]],
+        source_grid=[["call", "missing"], ["put", "call"]],
         forward_prices=[100, 100],
     )
     assert frame.source.tolist() == [
-        "call", "missing", "near_atm_put_only", "near_atm_average"
+        "call", "missing", "put", "call"
     ]
     pd.testing.assert_frame_equal(frame.drop(columns="source"), baseline)
     assert "source" not in baseline.columns
@@ -155,17 +155,15 @@ def test_chart_sources_follow_sorted_cells_and_selected_expiry():
         [[0.2, np.nan, 0.22], [0.3, 0.4, 0.35]],
         [0.5, 0.25], [110, 90, 100], 100,
         source_grid=[
-            ["call", "missing", "near_atm_call_only"],
-            ["near_atm_put_only", "put", "near_atm_average"],
+            ["call", "missing", "call"],
+            ["put", "put", "call"],
         ],
         forward_prices=[100] * 2,
     ).sample(frac=1, random_state=7)
     figure = make_iv_heatmap(frame)
     assert _stack(figure, "customdata").tolist() == [
-        [[90.0, "Put", 0.9], [100.0, "Call–Put average", 1.0],
-         [110.0, "Put only (no Call IV)", 1.1]],
-        [[90.0, "No IV", 0.9], [100.0, "Call only (no Put IV)", 1.0],
-         [110.0, "Call", 1.1]],
+        [[90.0, "Put", 0.9], [100.0, "Call", 1.0], [110.0, "Put", 1.1]],
+        [[90.0, "No IV", 0.9], [100.0, "Call", 1.0], [110.0, "Call", 1.1]],
     ]
     z = _stack(figure, "z")
     assert np.isnan(z[1, 0])
@@ -340,7 +338,7 @@ def test_atm_figure_shades_the_band_beneath_the_line_only_where_both_edges_exist
     assert "bid–ask display band" in line.hovertemplate
 
 
-def test_atm_term_structure_carries_the_combined_iv_source():
+def test_atm_term_structure_carries_the_otm_iv_source():
     frame = pd.DataFrame(
         {
             "tau": [0.25, 0.25, 0.5, 0.5, 0.75],
@@ -348,8 +346,8 @@ def test_atm_term_structure_carries_the_combined_iv_source():
             "iv": [0.20, 0.24, 0.30, 0.34, 0.40],
             "moneyness": [0.98, 1.02, 0.99, 1.01, 1.20],
             "source": [
-                "near_atm_average", "near_atm_call_only",
-                "near_atm_average", "near_atm_average", "call",
+                "put", "call",
+                "put", "put", "call",
             ],
         }
     )
@@ -358,7 +356,7 @@ def test_atm_term_structure_carries_the_combined_iv_source():
 
     # Averaged strikes with different labels keep both; equal labels stay one.
     assert result["source"].tolist() == [
-        "near_atm_average / near_atm_call_only", "near_atm_average", "missing",
+        "put / call", "put", "missing",
     ]
 
 
@@ -373,7 +371,7 @@ def test_atm_hover_names_the_option_behind_the_line_and_band():
             "selection_status": ["nearest", "symmetric_average"],
             "band_low": [0.48, 0.43],
             "band_high": [0.52, 0.47],
-            "source": ["near_atm_average", "near_atm_average / near_atm_put_only"],
+            "source": ["put", "put / call"],
         }
     )
 
@@ -382,7 +380,7 @@ def test_atm_hover_names_the_option_behind_the_line_and_band():
     assert "IV from: %{customdata[4]}" in line.hovertemplate
     assert "bid–ask display band of %{customdata[4]}:" in line.hovertemplate
     assert [row[4] for row in line.customdata] == [
-        "Call–Put average", "Call–Put average / Put only (no Call IV)",
+        "Put", "Put / Call",
     ]
     np.testing.assert_allclose(
         np.asarray(line.customdata)[:, 5:7].astype(float), [[.48, .52], [.43, .47]]
@@ -529,7 +527,7 @@ def test_surface_heatmap_uses_equal_expiry_rows_and_value_type_hover():
             expiry_datetimes=["2026-06-01", "2026-09-01"],
             source_grid=[
                 ["put", "missing", "call"],
-                ["put", "near_atm_average", "call"],
+                ["put", "put", "call"],
             ],
             forward_prices=[100] * 2,
         )
@@ -652,7 +650,7 @@ def test_exchange_mark_cells_are_labelled_deribit_mark():
             expiry_datetimes=["2026-06-01", "2026-09-01"],
             source_grid=[
                 ["put", "missing", "call"],
-                ["put", "near_atm_average", "call"],
+                ["put", "put", "call"],
             ],
             forward_prices=[100] * 2,
         )
@@ -674,15 +672,15 @@ def test_surface_hover_text_is_aligned_on_a_nonsquare_grid():
     frame = surface_to_long_frame(
         [[.21, .22, .23, .24], [.31, .32, .33, .34]],
         [.5, .25], [110, 90, 100, 120], 100,
-        source_grid=[["call", "put", "near_atm_average", "near_atm_call_only"],
-                     ["call", "put", "near_atm_put_only", "call"]],
+        source_grid=[["call", "put", "put", "call"],
+                     ["call", "put", "put", "call"]],
         forward_prices=[100] * 2,
     ).sample(frac=1, random_state=4)
     trace = make_iv_surface_figure(frame).data[0]
     assert np.asarray(trace.text).shape == (2, 4)
     assert "Strike: $90<br>IV from: Put" in trace.text[0][0]
     assert "Strike: $120<br>IV from: Call" in trace.text[0][3]
-    assert "Strike: $120<br>IV from: Call only (no Put IV)" in trace.text[1][3]
+    assert "Strike: $100<br>IV from: Put" in trace.text[1][1]
     assert "Time to expiry: 91.25 days" in trace.text[0][3]
     assert "IV: 34.00%" in trace.text[0][3]
     assert trace.hovertemplate is None
@@ -852,7 +850,7 @@ def test_surface_mesh_and_observed_markers_share_identical_hover_for_same_quote(
         [[.30, np.nan, .50], [.25, .35, .45]],
         [.25, .5], [90, 100, 110], 100,
         expiry_datetimes=['2026-06-01', '2026-09-01'],
-        source_grid=[['put', 'missing', 'call'], ['put', 'near_atm_average', 'call']],
+        source_grid=[['put', 'missing', 'call'], ['put', 'put', 'call']],
         forward_prices=[100] * 2,
     )).sample(frac=1, random_state=6)
     surface, markers = make_iv_surface_figure(frame).data
@@ -874,7 +872,7 @@ def test_all_chart_strike_labels_preserve_fractions_and_numeric_data(with_source
     frame = surface_to_long_frame(
         [[.20, .21], [np.nan, .22]], [.25, .5], [82000, 82000.25], 82000,
         source_grid=(
-            [["near_atm_average", "call"], ["missing", "call"]]
+            [["put", "call"], ["missing", "call"]]
             if with_source else None
         ),
         forward_prices=[82000] * 2,
@@ -917,8 +915,8 @@ def test_iv_hovers_use_reader_words():
     frame = surface_to_long_frame(
         [[.21, .22, .23], [.31, .32, .33]],
         [.5, .25], [81_000, 82_000, 83_500.5], 82_000,
-        source_grid=[["put", "near_atm_average", "near_atm_call_only"],
-                     ["near_atm_put_only", "near_atm_call_only", "missing"]],
+        source_grid=[["put", "put", "call"],
+                     ["put", "call", "missing"]],
         expiry_datetimes=["2027-03-26T08:00:00Z", "2026-12-25T08:00:00Z"],
         forward_prices=[82_000] * 2,
     )
@@ -926,18 +924,18 @@ def test_iv_hovers_use_reader_words():
     assert list(smile.hovertext) == ["$81,000", "$82,000", "$83,500.5"]
     assert "Strike: %{hovertext}" in smile.hovertemplate
     assert smile.customdata[:, 1].tolist() == [
-        "Put only (no Call IV)", "Call only (no Put IV)", "No IV",
+        "Put", "Call", "No IV",
     ]
     assert smile.text[0] == (
         "Expiry (UTC): 2026-12-25<br>Time to expiry: 91.25 days<br>Forward: $82,000.00"
     )
     heatmap = _stack(make_iv_heatmap(frame), "customdata")
     assert heatmap[1, :, 1].tolist() == [
-        "Put", "Call–Put average", "Call only (no Put IV)",
+        "Put", "Put", "Call",
     ]
     surface = make_iv_surface_figure(frame).data[0]
     texts = " ".join(np.asarray(surface.text).reshape(-1))
-    for code in ["near_atm", "fallback", "tau"]:
+    for code in ["fallback", "tau"]:
         assert code not in texts
     assert "Strike: $83,500.5" in texts
     atm = make_atm_term_structure_figure(atm_term_structure_frame(frame)).data[0]

@@ -46,3 +46,28 @@ def test_invalid_range_exits_with_a_usage_message(range_args):
     assert result.returncode == 2
     assert "Traceback" not in result.stderr
     assert "--range takes one of Core, Wide, All listed or LOW HIGH" in result.stderr
+
+
+def test_otm_contracts_split_at_each_expiry_forward():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("snapshot_coverage", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    from options_analytics import deribit
+
+    chain = deribit.parse_deribit_snapshot(
+        deribit.load_deribit_snapshot(SCRIPT.parents[1] / "data/deribit_btc_options_snapshot.json")
+    )
+    otm = module.otm_contracts(chain)
+
+    puts = otm[otm["flag"] == "put"]
+    calls = otm[otm["flag"] == "call"]
+    assert (puts["strike"] < puts["forward_price"]).all()
+    assert (calls["strike"] >= calls["forward_price"]).all()
+    # A strike between spot and its expiry's forward is a put.
+    between = (chain["strike"] > chain["index_price"]) & (chain["strike"] < chain["forward_price"])
+    assert between.any()
+    assert set(chain.loc[between].index) & set(otm.index) == set(
+        chain.loc[between & (chain["flag"] == "put")].index
+    )

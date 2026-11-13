@@ -227,6 +227,9 @@ def test_dashboard_opens_on_exchange_mark_without_rate_inputs(monkeypatch):
     counts = [int(metric.value.replace(",", "")) for metric in app.metric]
     assert sum(counts) == result.iv_surface.size
     assert counts[2] == np.isnan(result.iv_surface).sum()
+    # The coverage expander counts OTM IV cells by put and call.
+    assert counts[0] == (result.source_grid == "put").sum()
+    assert counts[1] == (result.source_grid == "call").sum()
     assert len(app.get("plotly_chart")) == 4
     assert app.segmented_control(key="surface_view").value == "Heatmap"
     assert app.segmented_control(key="moneyness_range").value == "Wide"
@@ -647,9 +650,9 @@ def test_page_labels_the_index_once_and_names_the_counted_iv_source():
     assert not any("Index $" in m.value for m in app.markdown)
     assert not any("IV source:" in m.value for m in app.markdown)
     assert not any("spot:" in m.value.lower() for m in app.markdown)
-    assert any(e.label == "Combined IV coverage · Exchange mark" for e in app.sidebar.expander)
+    assert any(e.label == "OTM IV coverage · Exchange mark" for e in app.sidebar.expander)
     app.segmented_control(key="iv_source").set_value("Quote midpoint").run()
-    assert any(e.label == "Combined IV coverage · Quote midpoint" for e in app.sidebar.expander)
+    assert any(e.label == "OTM IV coverage · Quote midpoint" for e in app.sidebar.expander)
 
 
 def test_method_notes_sit_under_their_own_heading_below_save_analysis():
@@ -665,7 +668,7 @@ def test_method_notes_sit_under_their_own_heading_below_save_analysis():
         "Saved analysis",
         "Save analysis",
         "Method notes",
-        "Combined IV coverage · Exchange mark",
+        "OTM IV coverage · Exchange mark",
         "Deribit pricing",
     ]
 
@@ -736,7 +739,7 @@ def test_smile_chart_has_a_one_line_caption_and_the_band_in_an_expander():
 
     caption, title, text = _notes_after_chart(_tab(_app(), "IV smiles"))
     assert caption == (
-        "Combined Exchange mark IV · all strikes · gaps preserved · "
+        "Exchange mark OTM IV · all strikes · gaps preserved · "
         "shading = bid–ask IV band, wider where quotes are wider"
     )
     assert title == "Reading the bid–ask shading"
@@ -819,7 +822,7 @@ def test_quote_midpoint_labels_its_own_iv_as_observed():
     assert app.segmented_control(key="heatmap_view").options == ["Surface", "Observed"]
     assert any(" observed · " in caption.value for caption in app.caption)
     caption, _, _ = _notes_after_chart(_tab(app, "IV smiles"))
-    assert caption.startswith("Observed Combined Quote midpoint IV · all strikes")
+    assert caption.startswith("Observed Quote midpoint OTM IV · all strikes")
 
     app.segmented_control(key="heatmap_view").set_value("Observed").run()
     caption, _, _ = _notes_after_chart(_tab(app, "IV surface"), chart=-1)

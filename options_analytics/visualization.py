@@ -215,14 +215,11 @@ def _format_strike(strike):
     return f"${int(whole):,}" + (f".{fraction}" if fraction else "")
 
 
-# Combined IV source codes in reader words; other values (interpolation
+# OTM IV source codes in reader words; other values (interpolation
 # methods) already read as text and pass through.
 SOURCE_LABELS = {
     "call": "Call",
     "put": "Put",
-    "near_atm_average": "Call–Put average",
-    "near_atm_call_only": "Call only (no Put IV)",
-    "near_atm_put_only": "Put only (no Call IV)",
     "missing": "No IV",
 }
 

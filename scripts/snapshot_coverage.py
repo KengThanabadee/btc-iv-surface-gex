@@ -3,8 +3,8 @@
     python scripts/snapshot_coverage.py [snapshot.json] [--range Wide]
         [--source "Quote midpoint"]
 
-Two tables, both on the OTM side the Combined IV wings use (puts below spot,
-calls at or above it):
+Two tables, both on the OTM side OTM IV uses (puts below the expiry's
+forward, calls at or above it):
 
 - by K / F bucket, F the expiry's forward: listed contracts, two-sided
   quotes, Quote midpoint solves, Exchange mark IVs, median relative spread,
@@ -40,10 +40,10 @@ BUCKETS = [0, 0.3, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.5, 2.0, 3.0, n
 
 
 def otm_contracts(chain):
-    above_spot = chain["strike"] >= chain["index_price"]
-    otm = (~above_spot & chain["flag"].eq("put")) | (
-        above_spot & chain["flag"].eq("call")
-    )
+    # An expiry with no forward has no OTM side; both comparisons are False.
+    below = chain["strike"] < chain["forward_price"]
+    at_or_above = chain["strike"] >= chain["forward_price"]
+    otm = (below & chain["flag"].eq("put")) | (at_or_above & chain["flag"].eq("call"))
     frame = chain.assign(moneyness=chain["strike"] / chain["forward_price"])
     frame["quote_iv"] = iv_source.contract_iv(chain, "Quote midpoint").to_numpy()
     frame["mark"] = iv_source.contract_iv(chain, "Exchange mark").to_numpy()
