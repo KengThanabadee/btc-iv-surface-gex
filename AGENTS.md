@@ -27,16 +27,20 @@ overview for readers of the repository; keep its highlights in step.
   the gamma input. Quote midpoint (our solver's IV from usable bid/ask mids)
   is the comparison source.
 - Spot is the index from the snapshot's `get_index_price` request; it drives
-  USD conversion and moneyness. `estimated_delivery_price` is raw data only.
+  USD conversion, gamma exposure, the open-interest strike window and the
+  Quote midpoint solver. `estimated_delivery_price` is raw data only.
+- The forward is the median finite, positive `underlying_price` of an
+  expiry's contracts, one value per expiry; an expiry with none has no
+  forward and is left off the moneyness charts.
 - Time to expiry uses a 365-day year (`DAYS_PER_YEAR` in
   `options_analytics/chain.py`). Contracts settled at the capture end are left
   out.
 - Missing quotes and failed solves stay `NaN`; Plotly traces use
   `connectgaps=False`; interpolation is a separate explicit operation.
-- Moneyness is spot-based `K / S`. Charts with a moneyness axis draw K/S on a
-  log axis. Numerical `tau` drives calculations, expiry ordering and maturity
+- Moneyness is `K / F`, each strike against its own expiry's forward. Charts
+  with a moneyness axis draw K/F on a log axis. Numerical `tau` drives calculations, expiry ordering and maturity
   axes; expiry datetimes come from source metadata.
-- Combined IV and the ATM proxy follow the rules in `docs/dashboard-guide.md`.
+- OTM IV and ATM IV follow the rules in `docs/dashboard-guide.md`.
 - When a change picks a convention, tolerance or default that affects the
   numbers, name it and say why in the summary.
 - The project is Deribit only: snapshots go through

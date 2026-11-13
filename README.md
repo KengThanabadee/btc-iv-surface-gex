@@ -32,13 +32,17 @@ the way, so the result can be checked rather than trusted.
 - **Two IV sources, side by side.** Deribit's own mark IV is the default; the
   solver's quote-midpoint IV is the comparison, with a shaded bid–ask band
   showing how wide the market really is.
-- **One surface from Calls and Puts.** Each strike uses the out-of-the-money
-  side (Puts below spot, Calls above, the average near spot), since
-  in-the-money quotes are mostly intrinsic value and give unreliable IV.
-- **Log-moneyness axes.** The surface, heatmap and smiles space strikes by
-  log `K / S`, so put and call wings get equal width; labels and hover stay in
-  `K / S`. The range opens on Wide (0.5–2.0) and goes from Core (0.8–1.2) to
-  All listed, every strike Deribit lists.
+- **One surface from Calls and Puts.** OTM IV takes the out-of-the-money
+  side at each strike (Puts below the expiry's forward, Calls at or above
+  it), since in-the-money quotes are mostly intrinsic value and give
+  unreliable IV.
+- **Forward-based moneyness.** Each expiry has its own forward, the median
+  `underlying_price` its contracts report, and moneyness is `K / F`, so a
+  strike means the same thing at every maturity. The surface, heatmap and
+  smiles space strikes by log `K / F`, so put and call wings get equal
+  width; labels and hover stay in `K / F`. The range opens on Wide
+  (0.5–2.0) and goes from Core (0.8–1.2) to All listed, every strike
+  Deribit lists.
 - **Honest interpolation.** One surface is built per snapshot from every
   observed IV and each range shows a slice of it, so a cell has the same
   value in every view. Gaps are filled by linear interpolation of total
@@ -61,7 +65,7 @@ Taken from the running dashboard on the checked-in snapshot captured
 
 | IV surface heatmap | IV surface 3D |
 | --- | --- |
-| ![Combined IV heatmap across moneyness and UTC expiry, with the IV source selector and surface controls above it.](docs/images/heatmap.jpg) | ![3D Combined IV surface with observed values overlaid as orange points.](docs/images/surface.jpg) |
+| ![OTM IV heatmap across moneyness and UTC expiry, with the IV source selector and surface controls above it.](docs/images/heatmap.jpg) | ![3D OTM IV surface with observed values overlaid as orange points.](docs/images/surface.jpg) |
 
 | IV smiles | ATM term structure |
 | --- | --- |
@@ -114,7 +118,7 @@ mark IV compared with a second exchange.
 ## More detail
 
 [docs/dashboard-guide.md](docs/dashboard-guide.md) is the full reference:
-every chart and control, the formulas, the Combined IV and ATM rules, the
+every chart and control, the formulas, the OTM IV and ATM IV rules, the
 saved file format, the Deribit input and why each number can be checked.
 
 ## License
