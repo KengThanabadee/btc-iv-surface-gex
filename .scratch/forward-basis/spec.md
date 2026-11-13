@@ -1,6 +1,6 @@
 # Forward basis: moneyness K/F, ATM IV at the forward, OTM IV split at F
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 Accepted 2026-11-10 after a grilling session. The decision and its rejected
 alternatives are in `docs/adr/0001-forward-basis.md`; the terms (Spot,
