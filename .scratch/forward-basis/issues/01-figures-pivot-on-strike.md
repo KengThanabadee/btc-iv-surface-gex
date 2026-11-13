@@ -4,10 +4,14 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The Heatmap has one trace per expiry on a shared colour axis with one colourbar, in tau and equal-spacing modes.
-- [ ] The 3D surface's x is a matrix with one row per expiry and no `NaN` x; observed markers sit at the same x.
-- [ ] Heatmap hover reports moneyness equal to strike / spot for every cell.
-- [ ] Every IV surface range and view looks as before in dark and light (captured with the capture script and viewed).
-- [ ] Tests that read the Heatmap's first trace read the per-row traces; lint and tests pass.
+- [x] The Heatmap has one trace per expiry on a shared colour axis with one colourbar, in tau and equal-spacing modes.
+- [x] The 3D surface's x is a matrix with one row per expiry and no `NaN` x; observed markers sit at the same x.
+- [x] Heatmap hover reports moneyness equal to strike / spot for every cell.
+- [x] Every IV surface range and view looks as before in dark and light (captured with the capture script and viewed).
+- [x] Tests that read the Heatmap's first trace read the per-row traces; lint and tests pass.
+
+## Comments
+
+- 2026-11-13: Resolved on `forward-basis` (45df179); review fixes at 2402695.

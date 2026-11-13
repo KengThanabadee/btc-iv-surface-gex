@@ -4,8 +4,12 @@
 
 **Blocked by:** 02, 03, 04, 05
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] AGENTS.md, README and the guide describe moneyness as K/F, OTM IV and ATM IV, and spot's remaining roles.
-- [ ] `docs/images/` re-captured in dark and light and viewed.
-- [ ] Lint and tests pass.
+- [x] AGENTS.md, README and the guide describe moneyness as K/F, OTM IV and ATM IV, and spot's remaining roles.
+- [x] `docs/images/` re-captured in dark and light and viewed.
+- [x] Lint and tests pass.
+
+## Comments
+
+- 2026-11-13: Resolved on `forward-basis` (a90b99a); review fixes at 2402695.

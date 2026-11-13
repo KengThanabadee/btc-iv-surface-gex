@@ -4,9 +4,13 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `tau` of exactly one day is not sub-day; just under is.
-- [ ] On the frozen snapshot 2026-10-16 carries `<1d` in ticks, legend, picker, hover and ATM details, and has a hollow ATM marker.
-- [ ] Every IV surface range and view, the smiles and the ATM term structure captured in dark and light and viewed.
-- [ ] Lint and tests pass; the summary names the sub-day threshold.
+- [x] `tau` of exactly one day is not sub-day; just under is.
+- [x] On the frozen snapshot 2026-10-16 carries `<1d` in ticks, legend, picker, hover and ATM details, and has a hollow ATM marker.
+- [x] Every IV surface range and view, the smiles and the ATM term structure captured in dark and light and viewed.
+- [x] Lint and tests pass; the summary names the sub-day threshold.
+
+## Comments
+
+- 2026-11-13: Resolved on `forward-basis` (ba9add0); review fixes at 2402695.

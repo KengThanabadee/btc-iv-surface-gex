@@ -4,15 +4,19 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Model:** opus
 
-- [ ] An expiry whose contracts report two levels gets their median, including an even count; an expiry with no `underlying_price` gets `NaN` and is carried through the fill, ranges, figures (absent) and the IV section note.
-- [ ] Heatmap hover reports K/F equal to strike / forward for every cell; axis titles read "K / F (log scale)"; hover includes the forward.
-- [ ] Cells at K/F exactly 0.8 and 1.2 are inside Core; All listed spans the listed contracts' K/F (0.2405–3.0063 on the frozen snapshot).
-- [ ] The fill's scale comment says 8 was calibrated on K/S and kept on K/F without re-validation.
-- [ ] A version 4 saved file reopens with the recompute notice.
-- [ ] The coverage script test pins Core 503 and Wide 938 cells, recomputed on the frozen snapshot.
-- [ ] Every IV surface range and view and the smiles captured in dark and light and viewed; hover checked in a browser.
-- [ ] Lint and tests pass; the summary names the forward convention and why.
+- [x] An expiry whose contracts report two levels gets their median, including an even count; an expiry with no `underlying_price` gets `NaN` and is carried through the fill, ranges, figures (absent) and the IV section note.
+- [x] Heatmap hover reports K/F equal to strike / forward for every cell; axis titles read "K / F (log scale)"; hover includes the forward.
+- [x] Cells at K/F exactly 0.8 and 1.2 are inside Core; All listed spans the listed contracts' K/F (0.2405–3.0063 on the frozen snapshot).
+- [x] The fill's scale comment says 8 was calibrated on K/S and kept on K/F without re-validation.
+- [x] A version 4 saved file reopens with the recompute notice.
+- [x] The coverage script test pins Core 503 and Wide 938 cells, recomputed on the frozen snapshot.
+- [x] Every IV surface range and view and the smiles captured in dark and light and viewed; hover checked in a browser.
+- [x] Lint and tests pass; the summary names the forward convention and why.
+
+## Comments
+
+- 2026-11-13: Resolved on `forward-basis` (b1930fc); review fixes at 2402695.

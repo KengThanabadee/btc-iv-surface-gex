@@ -4,13 +4,17 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Model:** opus
 
-- [ ] A hand-computed total-variance interpolation between two bracketing strikes matches; band edges are interpolated alongside.
-- [ ] A synthetic strike at the forward gives `at_strike` with bracket width 0; every strike on one side gives `missing_side`; a `NaN` forward gives `no_forward`; each status fills and blanks the columns the spec lists.
-- [ ] On the frozen snapshot within 1e-4: Exchange mark 0.70 days 0.35087 and 343.7 days 0.39674; Quote midpoint 0.70 days 0.35112 and 343.7 days 0.39678.
-- [ ] No user-facing "proxy" or "within 2% of spot" wording remains.
-- [ ] The ATM term structure captured in dark and light and viewed; hover checked in a browser.
-- [ ] Lint and tests pass; the summary names the ATM interpolation convention.
+- [x] A hand-computed total-variance interpolation between two bracketing strikes matches; band edges are interpolated alongside.
+- [x] A synthetic strike at the forward gives `at_strike` with bracket width 0; every strike on one side gives `missing_side`; a `NaN` forward gives `no_forward`; each status fills and blanks the columns the spec lists.
+- [x] On the frozen snapshot within 1e-4: Exchange mark 0.70 days 0.35087 and 343.7 days 0.39674; Quote midpoint 0.70 days 0.35112 and 343.7 days 0.39678.
+- [x] No user-facing "proxy" or "within 2% of spot" wording remains.
+- [x] The ATM term structure captured in dark and light and viewed; hover checked in a browser.
+- [x] Lint and tests pass; the summary names the ATM interpolation convention.
+
+## Comments
+
+- 2026-11-13: Resolved on `forward-basis` (745677d); review fixes at 2402695.

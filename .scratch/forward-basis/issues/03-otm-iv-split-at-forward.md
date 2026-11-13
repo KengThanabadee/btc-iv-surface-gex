@@ -4,11 +4,15 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A strike just below the forward takes the put; one at or just above takes the call; a strike between spot and the forward follows the forward.
-- [ ] A missing OTM side leaves the cell blank even when the other side has IV.
-- [ ] On the frozen snapshot, Exchange mark OTM IV equals the old Combined IV in every finite cell; Quote midpoint changes 44 cells by at most 1.08 vol points.
-- [ ] No user-facing "Combined" or near-ATM label remains; the coverage expander shows put and call counts.
-- [ ] Every IV surface range and view and the smiles captured in dark and light and viewed; hover checked in a browser.
-- [ ] Lint and tests pass; the summary names the put/call split convention.
+- [x] A strike just below the forward takes the put; one at or just above takes the call; a strike between spot and the forward follows the forward.
+- [x] A missing OTM side leaves the cell blank even when the other side has IV.
+- [x] On the frozen snapshot, Exchange mark OTM IV equals the old Combined IV in every finite cell; Quote midpoint changes 44 cells by at most 1.08 vol points.
+- [x] No user-facing "Combined" or near-ATM label remains; the coverage expander shows put and call counts.
+- [x] Every IV surface range and view and the smiles captured in dark and light and viewed; hover checked in a browser.
+- [x] Lint and tests pass; the summary names the put/call split convention.
+
+## Comments
+
+- 2026-11-13: Resolved on `forward-basis` (71d92d1); review fixes at 2402695.
