@@ -463,7 +463,7 @@ def test_atm_expiries_without_a_bracket_remain_gaps_and_list_their_forward(monke
         "forward_price", "lower_strike", "upper_strike", "bracket_width", "status",
     } <= set(details.columns)
     assert details["iv"].isna().all()
-    assert set(details["status"]) == {"missing_side"}
+    assert set(details["status"]) == {"No finite IV on one side of the forward"}
     assert details["forward_price"].notna().all()
     # The one quote is the lowest strike, below every forward.
     assert details["lower_strike"].notna().sum() == 1

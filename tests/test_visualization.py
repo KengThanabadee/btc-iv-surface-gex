@@ -1056,6 +1056,24 @@ def test_heatmap_axis_reaches_past_its_range_only_to_show_end_cells_whole():
     assert list(xaxis.ticktext) == ["0.8", "0.9", "1", "1.1", "1.2"]
 
 
+def test_heatmap_axis_ignores_blank_cells_beyond_its_range():
+    # Blank cells at 0.70 and 1.30 stay in the trace but must not widen the
+    # axis; only the cells inside 0.8-1.2 set its outer edges.
+    frame = surface_to_long_frame(
+        [[np.nan, 0.4, 0.4, 0.4, 0.4, 0.4, np.nan]], [0.25],
+        [70, 80.5, 90, 100, 110, 119.5, 130], 100,
+        forward_prices=[100],
+    )
+    xaxis = make_iv_heatmap(frame, moneyness_range=(0.8, 1.2)).layout.xaxis
+
+    lower_edge = np.sqrt(0.70 * 0.805)
+    upper_edge = np.sqrt(1.195 * 1.30)
+    low, high = 10 ** xaxis.range[0], 10 ** xaxis.range[1]
+    assert low >= lower_edge - 1e-9 and high <= upper_edge + 1e-9
+    assert low == pytest.approx(lower_edge)
+    assert high == pytest.approx(upper_edge)
+
+
 def test_heatmap_and_3d_span_a_range_wider_than_their_cells_with_its_ticks():
     # Wide's grid on the frozen snapshot runs from about 0.55 to 1.95.
     frame = surface_to_long_frame(

@@ -156,6 +156,16 @@ def _require_columns(frame: pd.DataFrame, required: set[str], name: str) -> None
         raise ValueError(f"{name} is missing required columns: {missing}")
 
 
+def is_sub_day(tau):
+    """True where ``tau`` is under one day on the ACT/365 year."""
+    return np.asarray(tau, dtype=float) < 1 / DAYS_PER_YEAR
+
+
+def atm_status_label(status) -> str:
+    """Reader words for one ATM IV status code."""
+    return _ATM_STATUS_LABELS.get(status, str(status))
+
+
 def expiry_label(tau, expiry_datetime=pd.NaT) -> str:
     """Label for one expiry: its UTC date, or ``tau=`` without metadata.
 
@@ -170,7 +180,7 @@ def expiry_label(tau, expiry_datetime=pd.NaT) -> str:
         else:
             timestamp = timestamp.tz_convert("UTC")
         label = timestamp.strftime("%Y-%m-%d")
-    return f"{label} <1d" if tau < 1 / DAYS_PER_YEAR else label
+    return f"{label} <1d" if is_sub_day(tau) else label
 
 
 def _expiry_labels(frame: pd.DataFrame, taus) -> list[str]:
@@ -362,8 +372,15 @@ def make_iv_heatmap(
     lowest, highest = [], []
     for row, label in enumerate(expiry_labels):
         edges = _log_cell_edges(moneyness_grid.iloc[row].to_numpy(dtype=float))
-        lowest.append(edges[0])
-        highest.append(edges[-1])
+        cells = moneyness_grid.iloc[row].to_numpy(dtype=float)
+        shown = np.isfinite(cells)
+        if moneyness_range is not None:
+            shown &= (cells >= moneyness_range[0]) & (cells <= moneyness_range[1])
+        if shown.any():
+            # Only cells inside the range set the axis; blank cells beyond it
+            # stay in the trace and fall outside the view.
+            lowest.append(edges[:-1][shown].min())
+            highest.append(edges[1:][shown].max())
         strikes = strike_grid.iloc[row].to_numpy(dtype=float)
         traces.append(go.Heatmap(
             x=edges,
@@ -383,7 +400,7 @@ def make_iv_heatmap(
         ))
     figure = go.Figure(data=traces)
     lower, upper = (
-        (min(lowest), max(highest)) if traces else _EMPTY_MONEYNESS_RANGE
+        (min(lowest), max(highest)) if lowest else _EMPTY_MONEYNESS_RANGE
     )
     ticks_over = (lower, upper) if moneyness_range is None else moneyness_range
     lower, upper = min(lower, ticks_over[0]), max(upper, ticks_over[1])
@@ -834,7 +851,7 @@ def make_atm_term_structure_figure(
             f"{width:.4f}" if np.isfinite(width) else "Unavailable"
             for width in data["bracket_width"].to_numpy(dtype=float)
         ],
-        [escape(_ATM_STATUS_LABELS.get(status, str(status))) for status in data["status"]],
+        [escape(atm_status_label(status)) for status in data["status"]],
     ]).astype(object)
     band_hover = ""
     if has_band:
@@ -848,7 +865,7 @@ def make_atm_term_structure_figure(
             f"<br>bid–ask display band: %{{customdata[{low_index}]:.2%}}"
             f" – %{{customdata[{low_index + 1}]:.2%}}"
         )
-    sub_day = (data["tau"].to_numpy(dtype=float) < 1 / DAYS_PER_YEAR)
+    sub_day = is_sub_day(data["tau"].to_numpy(dtype=float))
     trace = go.Scatter(
         x=data["tau"].to_numpy(dtype=float),
         y=data["iv"].to_numpy(dtype=float),

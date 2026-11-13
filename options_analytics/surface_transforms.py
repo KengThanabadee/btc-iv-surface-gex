@@ -181,16 +181,16 @@ def interpolate_surface_2d(long_frame: pd.DataFrame) -> pd.DataFrame:
         frame.index = original_index
         return frame
 
-    supported_by = finite & placed
-    if supported_by.sum() < 3 or not (placed & ~finite).any():
+    placed_finite = finite & placed
+    if placed_finite.sum() < 3 or not (placed & ~finite).any():
         return finish()
 
     points = frame[["moneyness", "tau"]].to_numpy(dtype=float)
     scaled = points * [1.0, STRIKE_TIME_SCALE]
-    support = scaled[supported_by]
+    support = scaled[placed_finite]
     if np.linalg.matrix_rank(support - support[0]) < 2:
         return finish()
-    total_variance = observed[supported_by] ** 2 * points[supported_by, 1]
+    total_variance = observed[placed_finite] ** 2 * points[placed_finite, 1]
     if not np.isfinite(total_variance).all():
         raise ValueError("observed total variance must be finite")
     try:
@@ -345,6 +345,7 @@ def _atm_at_forward(tau, expiry_frame, band_columns) -> dict:
     log_moneyness[finite] = np.log(strikes[finite] / forward)
     at_forward = finite & (np.abs(log_moneyness) <= _ATM_TOLERANCE)
     below = finite & ~at_forward & (log_moneyness < 0)
+    # An at-forward strike returns below, so `above` holds only strikes over F.
     above = finite & ~below
     result = {**empty, "forward_price": forward}
 

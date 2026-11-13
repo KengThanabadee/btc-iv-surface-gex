@@ -13,7 +13,12 @@ def term_structure_view(frame, iv_source):
     atm_frame = atm_term_structure_frame(frame)
     st.caption(
         f"ATM IV at each expiry's forward, from {otm_iv_name(iv_source)} · "
-        "all expiries · " + BAND_CAPTION
+        "all expiries · "
+        + (
+            "sub-day expiries (<1d) draw as hollow markers · "
+            if visualization.is_sub_day(atm_frame["tau"]).any() else ""
+        )
+        + BAND_CAPTION
     )
     st.plotly_chart(
         visualization.make_atm_term_structure_figure(atm_frame, iv_source=iv_source),
@@ -38,6 +43,7 @@ def term_structure_view(frame, iv_source):
             visualization.expiry_label(row.tau, getattr(row, "expiry_datetime", pd.NaT))
             for row in atm_frame.itertuples(index=False)
         ])
+        details["status"] = details["status"].map(visualization.atm_status_label)
         st.dataframe(
             details.rename(columns={"expiry_datetime": "Expiry (UTC)"}),
             hide_index=True,
