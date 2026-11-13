@@ -251,80 +251,176 @@ def test_surface_to_long_frame_accepts_mixed_valid_datetime_formats():
     ]
 
 
-def test_atm_term_structure_selects_nearest_and_accepts_bound():
-    frame = pd.DataFrame(
-        {
-            "tau": [0.5, 0.25, 0.25],
-            "strike": [102, 94, 102],
-            "iv": [0.30, 0.24, 0.20],
-            "moneyness": [1.02, 0.94, 1.02],
-        }
+_ATM_COLUMNS = [
+    "tau", "forward_price", "lower_strike", "upper_strike", "lower_iv",
+    "upper_iv", "bracket_width", "iv", "status",
+]
+
+
+def _atm_input(strikes, ivs, forward, tau=0.25, **extra):
+    return pd.DataFrame({
+        "tau": tau,
+        "strike": strikes,
+        "iv": ivs,
+        "forward_price": forward,
+        "moneyness": np.asarray(strikes, dtype=float) / forward,
+        **extra,
+    })
+
+
+def test_atm_iv_interpolates_total_variance_in_log_moneyness_at_the_forward():
+    # Forward 100 between strikes 95 (IV 30%) and 110 (IV 20%), tau 0.5.
+    # Total variance 0.045 at ln(0.95) and 0.02 at ln(1.10); the weight on
+    # the upper strike is -ln(0.95) / ln(110 / 95) = 0.349878, so
+    # w(F) = 0.045 - 0.025 * 0.349878 = 0.0362530 and IV = sqrt(w / 0.5).
+    frame = _atm_input(
+        [90, 95, 110, 120], [0.35, 0.30, 0.20, 0.25], 100.0, tau=0.5,
+        band_low=[0.33, 0.28, 0.18, 0.23], band_high=[0.37, 0.32, 0.22, 0.27],
     )
 
     result = atm_term_structure_frame(frame)
+
+    assert list(result.columns) == [*_ATM_COLUMNS, "band_low", "band_high"]
+    row = result.iloc[0]
+    assert row["status"] == "interpolated"
+    assert row[["lower_strike", "upper_strike"]].tolist() == [95.0, 110.0]
+    assert row[["lower_iv", "upper_iv"]].tolist() == [0.30, 0.20]
+    assert row["bracket_width"] == pytest.approx(np.log(110 / 95))
+    assert row["iv"] == pytest.approx(0.2692696, abs=1e-7)
+    # Band edges use the same two strikes: 0.28/0.18 and 0.32/0.22.
+    assert row["band_low"] == pytest.approx(0.2496109, abs=1e-7)
+    assert row["band_high"] == pytest.approx(0.2889751, abs=1e-7)
+
+
+def test_atm_iv_skips_missing_strikes_to_the_nearest_finite_pair():
+    frame = _atm_input([95, 99, 101, 110], [0.30, np.nan, np.nan, 0.20], 100.0)
+
+    row = atm_term_structure_frame(frame).iloc[0]
+
+    assert row[["lower_strike", "upper_strike"]].tolist() == [95.0, 110.0]
+    assert row["status"] == "interpolated"
+
+
+def test_atm_band_edge_is_missing_when_a_bracketing_strike_lacks_it():
+    frame = _atm_input(
+        [95, 110], [0.30, 0.20], 100.0,
+        band_low=[np.nan, 0.18], band_high=[0.32, 0.22],
+    )
+
+    row = atm_term_structure_frame(frame).iloc[0]
+
+    assert np.isnan(row["band_low"])
+    assert np.isfinite(row["band_high"])
+
+
+def test_a_strike_at_the_forward_gives_its_own_iv():
+    frame = _atm_input(
+        [95, 100, 110], [0.30, 0.27, 0.20], 100.0,
+        band_low=[0.28, 0.25, 0.18], band_high=[0.32, 0.29, 0.22],
+    )
+
+    row = atm_term_structure_frame(frame).iloc[0]
+
+    assert row["status"] == "at_strike"
+    assert row[["lower_strike", "upper_strike"]].tolist() == [100.0, 100.0]
+    assert row[["lower_iv", "upper_iv", "iv"]].tolist() == [0.27, 0.27, 0.27]
+    assert row["bracket_width"] == 0
+    assert row[["band_low", "band_high"]].tolist() == [0.25, 0.29]
+
+
+@pytest.mark.parametrize(
+    ("strikes", "filled", "blank"),
+    [
+        ([80, 90], "lower", "upper"),
+        ([100.5, 120], "upper", "lower"),
+    ],
+)
+def test_every_strike_on_one_side_leaves_atm_iv_missing(strikes, filled, blank):
+    frame = _atm_input(
+        strikes, [0.30, 0.25], 100.0,
+        band_low=[0.28, 0.23], band_high=[0.32, 0.27],
+    )
+
+    row = atm_term_structure_frame(frame).iloc[0]
+
+    assert row["status"] == "missing_side"
+    assert row["forward_price"] == 100.0
+    nearest_strike, nearest_iv = (90.0, 0.25) if filled == "lower" else (100.5, 0.30)
+    assert row[f"{filled}_strike"] == nearest_strike
+    assert row[f"{filled}_iv"] == nearest_iv
+    assert row[[f"{blank}_strike", f"{blank}_iv", "bracket_width", "iv",
+                "band_low", "band_high"]].isna().all()
+
+
+def test_an_expiry_without_a_forward_is_no_forward():
+    frame = pd.concat([
+        _atm_input([95, 110], [0.30, 0.20], 100.0, tau=0.25),
+        _atm_input([95, 110], [0.30, 0.20], np.nan, tau=0.5),
+    ]).assign(expiry_datetime=pd.Timestamp("2026-07-01T08:00:00Z"))
+
+    result = atm_term_structure_frame(frame)
+
+    assert list(result.columns) == ["tau", "expiry_datetime", *_ATM_COLUMNS[1:]]
+    row = result.iloc[1]
+    assert row["status"] == "no_forward"
+    assert row["tau"] == 0.5
+    assert row["expiry_datetime"] == pd.Timestamp("2026-07-01T08:00:00Z")
+    assert row[_ATM_COLUMNS[1:-1]].isna().all()
+
+
+def test_atm_rows_follow_tau_order_and_keep_expiry_metadata():
+    frame = pd.concat([
+        _atm_input([95, 110], [0.30, 0.20], 100.0, tau=0.5),
+        _atm_input([95, 110], [0.40, 0.35], 100.0, tau=0.25),
+    ])
+    with_metadata = frame.assign(expiry_datetime=pd.to_datetime(
+        ["2026-07-01T08:00:00Z"] * 2 + ["2026-04-01T08:00:00Z"] * 2, utc=True,
+    ))
+
+    baseline = atm_term_structure_frame(frame)
+    result = atm_term_structure_frame(with_metadata)
 
     assert result["tau"].tolist() == [0.25, 0.5]
-    assert result["strike"].tolist() == [102.0, 102.0]
-    assert result["selection_status"].tolist() == ["nearest", "nearest"]
-    assert np.allclose(result["atm_distance"], [0.02, 0.02])
+    pd.testing.assert_frame_equal(result.drop(columns="expiry_datetime"), baseline)
+    assert result["expiry_datetime"].tolist() == [
+        pd.Timestamp("2026-04-01T08:00:00Z"), pd.Timestamp("2026-07-01T08:00:00Z"),
+    ]
 
 
-@pytest.mark.parametrize("right_moneyness", [1.02, 1.0200000000005])
-def test_atm_term_structure_averages_exact_and_near_ties(right_moneyness):
-    frame = pd.DataFrame(
-        {
-            "tau": [0.25, 0.25],
-            "strike": [98, 102],
-            "iv": [0.20, 0.24],
-            "moneyness": [0.98, right_moneyness],
-        }
-    )
-
-    result = atm_term_structure_frame(frame).iloc[0]
-
-    assert result["selection_status"] == "symmetric_average"
-    assert result["strike"] == 100
-    assert result["iv"] == pytest.approx(0.22)
-    assert result["moneyness"] == pytest.approx(
-        (0.98 + right_moneyness) / 2
-    )
+def test_atm_term_structure_needs_the_forward():
+    with pytest.raises(ValueError, match="forward_price"):
+        atm_term_structure_frame(pd.DataFrame(
+            {"tau": [0.25], "strike": [100], "iv": [0.2], "moneyness": [1.0]}
+        ))
 
 
-def test_atm_term_structure_carries_the_band_and_averages_tied_edges():
-    frame = pd.DataFrame(
-        {
-            "tau": [0.25, 0.25, 0.5, 0.5, 0.75],
-            "strike": [98, 102, 98, 102, 120],
-            "iv": [0.20, 0.24, 0.30, 0.34, 0.40],
-            "moneyness": [0.98, 1.02, 0.98, 1.02, 1.20],
-            "band_low": [0.18, 0.22, np.nan, 0.32, 0.38],
-            "band_high": [0.22, 0.26, 0.32, 0.36, 0.42],
-        }
-    )
-
-    result = atm_term_structure_frame(frame)
-
-    assert result["band_low"].iloc[0] == pytest.approx(0.20)
-    assert result["band_high"].iloc[0] == pytest.approx(0.24)
-    # An edge missing on one averaged strike stays missing.
-    assert np.isnan(result["band_low"].iloc[1])
-    assert result["band_high"].iloc[1] == pytest.approx(0.34)
-    # Outside the 2% bound the whole point, band included, is a gap.
-    assert result.iloc[2][["band_low", "band_high"]].isna().all()
+def _atm_rows(**columns):
+    rows = {
+        "tau": [0.1, 0.2],
+        "forward_price": [100.0, 100.0],
+        "lower_strike": [95.0, np.nan],
+        "upper_strike": [105.5, 105.5],
+        "lower_iv": [0.52, np.nan],
+        "upper_iv": [0.48, 0.44],
+        "bracket_width": [np.log(105.5 / 95), np.nan],
+        "iv": [0.50, np.nan],
+        "status": ["interpolated", "missing_side"],
+    }
+    rows.update(columns)
+    return pd.DataFrame(rows)
 
 
 def test_atm_figure_shades_the_band_beneath_the_line_only_where_both_edges_exist():
-    atm = pd.DataFrame(
-        {
-            "tau": [0.1, 0.2, 0.3, 0.4],
-            "strike": [100.0] * 4,
-            "iv": [0.50, 0.45, 0.42, 0.40],
-            "moneyness": [1.0] * 4,
-            "atm_distance": [0.0] * 4,
-            "selection_status": ["nearest"] * 4,
-            "band_low": [0.48, 0.43, np.nan, 0.38],
-            "band_high": [0.52, 0.47, 0.44, 0.42],
-        }
+    atm = _atm_rows(
+        tau=[0.1, 0.2, 0.3, 0.4],
+        forward_price=[100.0] * 4,
+        lower_strike=[95.0] * 4, upper_strike=[105.0] * 4,
+        lower_iv=[0.5] * 4, upper_iv=[0.5] * 4,
+        bracket_width=[0.1] * 4,
+        iv=[0.50, 0.45, 0.42, 0.40],
+        status=["interpolated"] * 4,
+        band_low=[0.48, 0.43, np.nan, 0.38],
+        band_high=[0.52, 0.47, 0.44, 0.42],
     )
 
     figure = make_atm_term_structure_figure(atm)
@@ -335,165 +431,33 @@ def test_atm_figure_shades_the_band_beneath_the_line_only_where_both_edges_exist
     shapes = [sorted({x for x, _ in segment}) for segment in _band_segments(band)]
     assert shapes == [[0.1, 0.2]]
     assert _band_segments(bars) == [[(0.4, 0.38), (0.4, 0.42)]]
-    assert "bid–ask display band" in line.hovertemplate
+    assert "bid–ask display band:" in line.hovertemplate
 
 
-def test_atm_term_structure_carries_the_otm_iv_source():
-    frame = pd.DataFrame(
-        {
-            "tau": [0.25, 0.25, 0.5, 0.5, 0.75],
-            "strike": [98, 102, 99, 101, 120],
-            "iv": [0.20, 0.24, 0.30, 0.34, 0.40],
-            "moneyness": [0.98, 1.02, 0.99, 1.01, 1.20],
-            "source": [
-                "put", "call",
-                "put", "put", "call",
-            ],
-        }
-    )
-
-    result = atm_term_structure_frame(frame)
-
-    # Averaged strikes with different labels keep both; equal labels stay one.
-    assert result["source"].tolist() == [
-        "put / call", "put", "missing",
-    ]
-
-
-def test_atm_hover_names_the_option_behind_the_line_and_band():
-    atm = pd.DataFrame(
-        {
-            "tau": [0.1, 0.2],
-            "strike": [100.0, 100.0],
-            "iv": [0.50, 0.45],
-            "moneyness": [1.0, 1.0],
-            "atm_distance": [0.0, 0.0],
-            "selection_status": ["nearest", "symmetric_average"],
-            "band_low": [0.48, 0.43],
-            "band_high": [0.52, 0.47],
-            "source": ["put", "put / call"],
-        }
-    )
+def test_atm_hover_shows_the_forward_and_each_bracketing_strike_with_its_iv():
+    atm = _atm_rows(band_low=[0.48, np.nan], band_high=[0.52, np.nan])
 
     *_, line = make_atm_term_structure_figure(atm).data
 
-    assert "IV from: %{customdata[4]}" in line.hovertemplate
-    assert "bid–ask display band of %{customdata[4]}:" in line.hovertemplate
-    assert [row[4] for row in line.customdata] == [
-        "Put", "Put / Call",
+    assert [text.split("<br>")[-1] for text in line.text] == ["Forward: $100.00"] * 2
+    custom = np.asarray(line.customdata)
+    assert custom[:, 0].tolist() == ["$95 at 52.00%", "None"]
+    assert custom[:, 1].tolist() == ["$105.5 at 48.00%", "$105.5 at 44.00%"]
+    assert custom[:, 2].tolist() == ["0.1048", "Unavailable"]
+    assert custom[:, 3].tolist() == [
+        "Interpolated at the forward", "No finite IV on one side of the forward",
     ]
-    np.testing.assert_allclose(
-        np.asarray(line.customdata)[:, 5:7].astype(float), [[.48, .52], [.43, .47]]
-    )
+    np.testing.assert_allclose(custom[:, 4:6].astype(float), [[.48, .52], [np.nan] * 2])
+    for label in ["Below forward: %{customdata[0]}", "At or above forward: %{customdata[1]}",
+                  "Bracket width ln(upper / lower): %{customdata[2]}",
+                  "Status: %{customdata[3]}"]:
+        assert label in line.hovertemplate
+    assert "IV from" not in line.hovertemplate
 
 
 def test_atm_figure_without_band_columns_has_only_the_line():
-    atm = atm_term_structure_frame(pd.DataFrame(
-        {"tau": [0.25], "strike": [100], "iv": [0.2], "moneyness": [1.0]}
-    ))
-    (line,) = make_atm_term_structure_figure(atm).data
+    (line,) = make_atm_term_structure_figure(_atm_rows()).data
     assert "display band" not in line.hovertemplate
-
-
-def test_atm_term_structure_does_not_average_distinct_distances():
-    frame = pd.DataFrame(
-        {
-            "tau": [0.25, 0.25],
-            "strike": [98, 102],
-            "iv": [0.20, 0.24],
-            "moneyness": [0.98, 1.020000000002],
-        }
-    )
-
-    result = atm_term_structure_frame(frame).iloc[0]
-
-    assert result["selection_status"] == "nearest"
-    assert result["strike"] == 98
-    assert result["iv"] == 0.20
-
-
-def test_atm_term_structure_preserves_outside_bound_and_no_finite_iv():
-    frame = pd.DataFrame(
-        {
-            "tau": [0.25, 0.5],
-            "strike": [120, 100],
-            "iv": [0.30, np.nan],
-            "moneyness": [1.20, 1.0],
-        }
-    )
-
-    result = atm_term_structure_frame(frame)
-    outside = result.iloc[0]
-    missing = result.iloc[1]
-
-    assert outside["selection_status"] == "outside_bound"
-    assert np.isnan(outside[["strike", "iv", "moneyness"]].astype(float)).all()
-    assert outside["atm_distance"] == pytest.approx(0.20)
-    assert missing["selection_status"] == "no_finite_iv"
-    assert np.isnan(
-        missing[["strike", "iv", "moneyness", "atm_distance"]].astype(float)
-    ).all()
-
-
-def test_atm_term_structure_rejects_nearest_just_outside_default_two_percent():
-    frame = pd.DataFrame(
-        {
-            "tau": [0.25],
-            "strike": [102.0000000002],
-            "iv": [0.20],
-            "moneyness": [1.020000000002],
-        }
-    )
-
-    result = atm_term_structure_frame(frame).iloc[0]
-
-    assert result["selection_status"] == "outside_bound"
-    assert result["atm_distance"] == pytest.approx(0.020000000002)
-    assert np.isnan(result["iv"])
-
-
-def test_atm_term_structure_preserves_expiry_metadata_for_rejected_rows():
-    long_frame = pd.DataFrame(
-        {
-            "tau": [0.5, 0.25, 0.125],
-            "strike": [120, 100, 100],
-            "iv": [0.30, np.nan, 0.20],
-            "moneyness": [1.20, 1.0, 1.0],
-        }
-    )
-    with_metadata = long_frame.assign(
-        expiry_datetime=pd.to_datetime(
-            [
-                "2026-07-01T08:00:00Z",
-                "2026-06-01T08:00:00Z",
-                "2026-05-01T08:00:00Z",
-            ],
-            utc=True,
-        )
-    )
-
-    baseline = atm_term_structure_frame(long_frame)
-    result = atm_term_structure_frame(with_metadata)
-
-    pd.testing.assert_frame_equal(
-        result.drop(columns="expiry_datetime"), baseline
-    )
-    assert result["expiry_datetime"].tolist() == [
-        pd.Timestamp("2026-05-01T08:00:00Z"),
-        pd.Timestamp("2026-06-01T08:00:00Z"),
-        pd.Timestamp("2026-07-01T08:00:00Z"),
-    ]
-    assert result["selection_status"].tolist() == [
-        "nearest",
-        "no_finite_iv",
-        "outside_bound",
-    ]
-
-
-@pytest.mark.parametrize("distance", [-0.01, np.nan, np.inf, -np.inf])
-def test_atm_term_structure_rejects_invalid_distance_bound(distance):
-    with pytest.raises(ValueError, match="finite and non-negative"):
-        atm_term_structure_frame(_long_frame(), distance)
 
 
 def test_make_iv_heatmap_sorts_grid_keeps_nan_and_strike_hover():
@@ -751,6 +715,7 @@ def test_make_atm_term_structure_figure_keeps_gap_and_hover_fields():
                 "tau": [0.5, 0.25],
                 "strike": [120, 100],
                 "iv": [0.30, np.nan],
+                "forward_price": [100.0, 100.0],
                 "moneyness": [1.20, 1.0],
             }
         )
@@ -765,7 +730,8 @@ def test_make_atm_term_structure_figure_keeps_gap_and_hover_fields():
     assert trace.connectgaps is False
     assert np.asarray(trace.customdata).shape == (2, 4)
     assert "Time to expiry: 91.25 days" in trace.text[0]
-    for label in ["IV", "Strike", "K / F", "ATM distance", "selection"]:
+    for label in ["ATM IV", "Below forward", "At or above forward",
+                  "Bracket width", "Status"]:
         assert label in trace.hovertemplate
     assert figure.layout.yaxis.tickformat == ".0%"
 
@@ -808,7 +774,7 @@ def test_figures_use_date_labels_and_tau_fallback_without_moving_coordinates():
     assert atm_trace.x.tolist() == [0.25, 0.5]
     assert list(atm.layout.xaxis.tickvals) == [0.25, 0.5]
     assert list(atm.layout.xaxis.ticktext) == ["tau=0.25", "2026-07-01"]
-    assert np.isnan(atm_trace.y).all()
+    assert np.isfinite(atm_trace.y[0]) and np.isnan(atm_trace.y[1])
     assert atm_trace.connectgaps is False
 
 
@@ -841,7 +807,7 @@ def test_all_views_share_source_expiry_and_frozen_maturity_hover():
     for trace, maturity in zip(make_smile_figure(frame).data, expected):
         assert list(trace.text) == [maturity] * 3
     atm = make_atm_term_structure_figure(atm_term_structure_frame(frame)).data[0]
-    assert list(atm.text) == maturities
+    assert list(atm.text) == expected
     assert list(atm.x) == [.25, .5]
 
 
@@ -901,12 +867,10 @@ def test_all_chart_strike_labels_preserve_fractions_and_numeric_data(with_source
     for custom, text in zip(markers.customdata, markers.text):
         label = labels[int(float(custom[0]) == 82000.25)]
         assert f"Strike: {label}<br>" in text
-    atm_frame = atm_term_structure_frame(frame)
-    atm = make_atm_term_structure_figure(atm_frame).data[0]
-    assert list(atm.hovertext) == labels
-    assert "Strike: %{hovertext}" in atm.hovertemplate
-    np.testing.assert_array_equal(np.asarray(atm.customdata)[:, 0].astype(float),
-                                  [82000, 82000.25])
+    atm = make_atm_term_structure_figure(atm_term_structure_frame(frame)).data[0]
+    assert np.asarray(atm.customdata)[:, 1].tolist() == [
+        "$82,000 at 20.00%", "$82,000.25 at 22.00%",
+    ]
     assert np.isnan(_stack(figure, "z")[1, 0])
     pd.testing.assert_frame_equal(frame, original)
 

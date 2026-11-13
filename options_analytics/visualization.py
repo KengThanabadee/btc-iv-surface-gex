@@ -14,11 +14,21 @@ from options_analytics.surface_transforms import MONEYNESS_RANGES
 _LONG_FRAME_COLUMNS = {"tau", "strike", "iv", "forward_price", "moneyness"}
 _ATM_FRAME_COLUMNS = {
     "tau",
-    "strike",
+    "forward_price",
+    "lower_strike",
+    "upper_strike",
+    "lower_iv",
+    "upper_iv",
+    "bracket_width",
     "iv",
-    "moneyness",
-    "atm_distance",
-    "selection_status",
+    "status",
+}
+# ATM IV status codes in reader words for hover.
+_ATM_STATUS_LABELS = {
+    "interpolated": "Interpolated at the forward",
+    "at_strike": "Strike at the forward",
+    "missing_side": "No finite IV on one side of the forward",
+    "no_forward": "No forward",
 }
 
 
@@ -202,7 +212,11 @@ def _maturity_hover(frame, taus):
             f"Time to expiry: {float(tau) * DAYS_PER_YEAR:.2f} days"
         )
         if forwards is not None:
-            text += f"<br>Forward: ${forwards.get(tau, np.nan):,.2f}"
+            forward = forwards.get(tau, np.nan)
+            text += (
+                f"<br>Forward: ${forward:,.2f}" if np.isfinite(forward)
+                else "<br>Forward: Unavailable"
+            )
         texts.append(text)
     return texts
 
@@ -225,10 +239,8 @@ SOURCE_LABELS = {
 
 
 def _source_label(source):
-    """Plain-words label; averaged ATM strikes join theirs with " / "."""
-    return " / ".join(
-        SOURCE_LABELS.get(part, part) for part in str(source).split(" / ")
-    )
+    """Plain-words label for an OTM IV source code."""
+    return SOURCE_LABELS.get(source, source)
 
 
 def _iv_label(iv_source=None):
@@ -789,31 +801,37 @@ def make_smile_figure(
     return figure
 
 
+def _bracket_label(strike, iv) -> str:
+    """'$82,000 at 35.10%' for a bracketing strike, 'None' when absent."""
+    if not np.isfinite(float(strike)):
+        return "None"
+    return f"{_format_strike(strike)} at {float(iv):.2%}"
+
+
 def make_atm_term_structure_figure(
     atm_frame: pd.DataFrame, iv_source=None
 ) -> go.Figure:
-    """Create an ATM-proxy term structure while preserving rejected expiries.
+    """Create the ATM IV term structure, keeping missing expiries as gaps.
 
-    When the frame has band_low/band_high columns, a shaded bid-ask IV
-    display band is drawn beneath the line.
+    Hover shows the forward, each bracketing strike with its IV, the bracket
+    width and the status. When the frame has band_low/band_high columns, a
+    shaded bid-ask IV display band is drawn beneath the line.
     """
     _require_columns(atm_frame, _ATM_FRAME_COLUMNS, "atm_frame")
 
     data = atm_frame.sort_values("tau")
     color = "#38BDF8"
     has_band = {"band_low", "band_high"} <= set(data.columns)
-    has_source = "source" in data.columns
-    customdata = data[
-        ["strike", "moneyness", "atm_distance", "selection_status"]
-    ].to_numpy(dtype=object)
-    source_hover = ""
+    customdata = np.column_stack([
+        [_bracket_label(k, v) for k, v in zip(data["lower_strike"], data["lower_iv"])],
+        [_bracket_label(k, v) for k, v in zip(data["upper_strike"], data["upper_iv"])],
+        [
+            f"{width:.4f}" if np.isfinite(width) else "Unavailable"
+            for width in data["bracket_width"].to_numpy(dtype=float)
+        ],
+        [escape(_ATM_STATUS_LABELS.get(status, str(status))) for status in data["status"]],
+    ]).astype(object)
     band_hover = ""
-    if has_source:
-        source_index = customdata.shape[1]
-        customdata = np.column_stack([
-            customdata, data["source"].map(_source_label).to_numpy(dtype=object)
-        ])
-        source_hover = f"<br>IV from: %{{customdata[{source_index}]}}"
     if has_band:
         low_index = customdata.shape[1]
         customdata = np.column_stack([
@@ -821,16 +839,14 @@ def make_atm_term_structure_figure(
             data["band_low"].to_numpy(dtype=float),
             data["band_high"].to_numpy(dtype=float),
         ])
-        band_of = f" of %{{customdata[{source_index}]}}" if has_source else ""
         band_hover = (
-            f"<br>bid–ask display band{band_of}: %{{customdata[{low_index}]:.2%}}"
+            f"<br>bid–ask display band: %{{customdata[{low_index}]:.2%}}"
             f" – %{{customdata[{low_index + 1}]:.2%}}"
         )
     trace = go.Scatter(
         x=data["tau"].to_numpy(dtype=float),
         y=data["iv"].to_numpy(dtype=float),
         text=_maturity_hover(data, data["tau"]),
-        hovertext=[_format_strike(strike) for strike in data["strike"]],
         customdata=customdata,
         mode="lines+markers",
         line=dict(width=2, color=color),
@@ -838,12 +854,11 @@ def make_atm_term_structure_figure(
         connectgaps=False,
         hovertemplate=(
             "%{text}<br>"
-            f"{_iv_label(iv_source)}: %{{y:.2%}}<br>"
-            "Strike: %{hovertext}<br>"
-            "K / F: %{customdata[1]:.4f}<br>"
-            "ATM distance: %{customdata[2]:.2%}<br>"
-            "selection: %{customdata[3]}"
-            + source_hover
+            f"ATM {_iv_label(iv_source)}: %{{y:.2%}}<br>"
+            "Below forward: %{customdata[0]}<br>"
+            "At or above forward: %{customdata[1]}<br>"
+            "Bracket width ln(upper / lower): %{customdata[2]}<br>"
+            "Status: %{customdata[3]}"
             + band_hover
             + "<extra></extra>"
         ),

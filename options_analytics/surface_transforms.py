@@ -24,8 +24,13 @@ HEATMAP_VALUES = ("Surface", "Observed")
 SURFACE_VIEWS = ("Heatmap", "3D")
 
 _LONG_FRAME_COLUMNS = {"tau", "strike", "iv", "forward_price", "moneyness"}
-# The ATM proxy reads moneyness only; ATM IV at the forward replaces it.
-_ATM_INPUT_COLUMNS = {"tau", "strike", "iv", "moneyness"}
+_ATM_INPUT_COLUMNS = {"tau", "strike", "iv", "forward_price"}
+_ATM_OUTPUT_COLUMNS = (
+    "forward_price", "lower_strike", "upper_strike", "lower_iv", "upper_iv",
+    "bracket_width", "iv", "status",
+)
+# A strike counts as at the forward when |ln(K / F)| is within this, so float
+# noise in a forward that equals a strike does not force interpolation.
 _ATM_TOLERANCE = 1e-12
 _SURFACE_VALUE_TYPES = {
     "observed": "Observed",
@@ -282,130 +287,112 @@ def observed_surface_frame(surface_frame: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
-def atm_term_structure_frame(
-    long_frame: pd.DataFrame, max_moneyness_distance: float = 0.02
-) -> pd.DataFrame:
-    """Select a bounded, transparent ATM proxy independently for each expiry.
+def atm_term_structure_frame(long_frame: pd.DataFrame) -> pd.DataFrame:
+    """ATM IV of each expiry: the IV at the forward, ``K = F``.
 
-    When the frame has band_low/band_high columns, the chosen strikes' band
-    edges come along, averaged like IV; an edge missing on any averaged
-    strike stays missing. A ``source`` column comes along too: the chosen
-    strikes' OTM IV labels, joined with " / " when averaged strikes
-    differ.
+    Per expiry, total variance ``iv**2 * tau`` is interpolated linearly in
+    ``ln(K / F)`` to ``ln(K / F) = 0`` between the nearest finite OTM IV
+    strike strictly below the forward and the nearest at or above it, then
+    converted back to IV. A strike at the forward gives its IV directly.
+    Without a finite strike on both sides the IV is missing; nothing is
+    extrapolated.
+
+    ``status`` is ``interpolated``, ``at_strike`` (both bracketing columns
+    are that strike, ``bracket_width`` 0), ``missing_side`` (only the side
+    that exists is filled) or ``no_forward`` (only ``tau`` and
+    ``expiry_datetime`` are filled). ``bracket_width`` is
+    ``ln(upper_strike / lower_strike)``. When the frame has
+    band_low/band_high, each edge is interpolated at the same two strikes
+    and is missing when either strike lacks it.
     """
     _require_columns(long_frame, _ATM_INPUT_COLUMNS, "long_frame")
     band_columns = [
         column for column in ("band_low", "band_high")
         if column in long_frame.columns
     ]
-    no_band = {column: np.nan for column in band_columns}
-    has_source = "source" in long_frame.columns
-    if has_source:
-        no_band["source"] = "missing"
-
-    try:
-        distance_bound = float(max_moneyness_distance)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            "max_moneyness_distance must be finite and non-negative"
-        ) from exc
-    if not np.isfinite(distance_bound) or distance_bound < 0:
-        raise ValueError("max_moneyness_distance must be finite and non-negative")
-
     has_expiry_metadata = "expiry_datetime" in long_frame.columns
     rows = []
     for tau, expiry_frame in long_frame.groupby("tau", sort=True, dropna=False):
-        metadata = (
-            {"expiry_datetime": expiry_frame["expiry_datetime"].iloc[0]}
-            if has_expiry_metadata
-            else {}
-        )
-        iv = expiry_frame["iv"].to_numpy(dtype=float)
-        moneyness = expiry_frame["moneyness"].to_numpy(dtype=float)
-        finite = np.isfinite(iv) & np.isfinite(moneyness)
-
-        if not finite.any():
-            rows.append(
-                {
-                    "tau": tau,
-                    **metadata,
-                    "strike": np.nan,
-                    "iv": np.nan,
-                    "moneyness": np.nan,
-                    "atm_distance": np.nan,
-                    "selection_status": "no_finite_iv",
-                    **no_band,
-                }
-            )
-            continue
-
-        candidates = expiry_frame.loc[finite].copy()
-        candidates["atm_distance"] = np.abs(candidates["moneyness"] - 1.0)
-        minimum_distance = float(candidates["atm_distance"].min())
-        within_bound = minimum_distance < distance_bound or np.isclose(
-            minimum_distance,
-            distance_bound,
-            atol=_ATM_TOLERANCE,
-            rtol=0,
-        )
-
-        if not within_bound:
-            rows.append(
-                {
-                    "tau": tau,
-                    **metadata,
-                    "strike": np.nan,
-                    "iv": np.nan,
-                    "moneyness": np.nan,
-                    "atm_distance": minimum_distance,
-                    "selection_status": "outside_bound",
-                    **no_band,
-                }
-            )
-            continue
-
-        tied = candidates[
-            np.isclose(
-                candidates["atm_distance"],
-                minimum_distance,
-                atol=_ATM_TOLERANCE,
-                rtol=0,
-            )
-        ]
-        rows.append(
-            {
-                "tau": tau,
-                **metadata,
-                "strike": float(tied["strike"].mean()),
-                "iv": float(tied["iv"].mean()),
-                "moneyness": float(tied["moneyness"].mean()),
-                "atm_distance": minimum_distance,
-                "selection_status": (
-                    "symmetric_average" if len(tied) > 1 else "nearest"
-                ),
-                **{
-                    column: float(tied[column].to_numpy(dtype=float).mean())
-                    for column in band_columns
-                },
-                **(
-                    {"source": " / ".join(dict.fromkeys(tied["source"]))}
-                    if has_source else {}
-                ),
-            }
-        )
+        row = {"tau": tau}
+        if has_expiry_metadata:
+            row["expiry_datetime"] = expiry_frame["expiry_datetime"].iloc[0]
+        row.update(_atm_at_forward(float(tau), expiry_frame, band_columns))
+        rows.append(row)
 
     columns = ["tau"]
     if has_expiry_metadata:
         columns.append("expiry_datetime")
-    columns.extend(
-        [
-            "strike",
-            "iv",
-            "moneyness",
-            "atm_distance",
-            "selection_status",
-            *band_columns,
-            *(["source"] if has_source else []),
-        ]
-    )
+    columns.extend([*_ATM_OUTPUT_COLUMNS, *band_columns])
     return pd.DataFrame(rows, columns=columns)
+
+
+def _atm_at_forward(tau, expiry_frame, band_columns) -> dict:
+    empty = {
+        column: np.nan
+        for column in (*_ATM_OUTPUT_COLUMNS, *band_columns)
+        if column != "status"
+    }
+    forwards = expiry_frame["forward_price"].to_numpy(dtype=float)
+    forwards = forwards[np.isfinite(forwards)]
+    if not len(forwards):
+        return {**empty, "status": "no_forward"}
+
+    forward = float(forwards[0])
+    strikes = expiry_frame["strike"].to_numpy(dtype=float)
+    iv = expiry_frame["iv"].to_numpy(dtype=float)
+    finite = np.isfinite(iv) & np.isfinite(strikes) & (strikes > 0)
+    log_moneyness = np.full(len(strikes), np.nan)
+    log_moneyness[finite] = np.log(strikes[finite] / forward)
+    at_forward = finite & (np.abs(log_moneyness) <= _ATM_TOLERANCE)
+    below = finite & ~at_forward & (log_moneyness < 0)
+    above = finite & ~below
+    result = {**empty, "forward_price": forward}
+
+    if at_forward.any():
+        index = int(np.flatnonzero(at_forward)[0])
+        return {
+            **result,
+            "lower_strike": strikes[index],
+            "upper_strike": strikes[index],
+            "lower_iv": iv[index],
+            "upper_iv": iv[index],
+            "bracket_width": 0.0,
+            "iv": iv[index],
+            **{
+                column: float(expiry_frame[column].iloc[index])
+                for column in band_columns
+            },
+            "status": "at_strike",
+        }
+
+    lower = (
+        int(np.flatnonzero(below)[np.argmax(strikes[below])]) if below.any() else None
+    )
+    upper = (
+        int(np.flatnonzero(above)[np.argmin(strikes[above])]) if above.any() else None
+    )
+    for side, index in (("lower", lower), ("upper", upper)):
+        if index is not None:
+            result[f"{side}_strike"] = strikes[index]
+            result[f"{side}_iv"] = iv[index]
+    if lower is None or upper is None:
+        return {**result, "status": "missing_side"}
+
+    # Weight on the upper strike for ln(K / F) = 0.
+    weight = -log_moneyness[lower] / (log_moneyness[upper] - log_moneyness[lower])
+
+    def at_forward_iv(values):
+        variance = values * values * tau
+        total = variance[lower] + (variance[upper] - variance[lower]) * weight
+        return float(np.sqrt(total / tau))
+
+    return {
+        **result,
+        "bracket_width": float(np.log(strikes[upper] / strikes[lower])),
+        "iv": at_forward_iv(iv),
+        **{
+            column: at_forward_iv(expiry_frame[column].to_numpy(dtype=float))
+            for column in band_columns
+        },
+        "status": "interpolated",
+    }

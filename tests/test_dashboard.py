@@ -434,11 +434,8 @@ def test_atm_uses_raw_all_expiries_independent_of_view_controls(monkeypatch):
     (trace,) = _line_traces(figures[-1])
     np.testing.assert_allclose(trace.x, expected["tau"])
     np.testing.assert_allclose(trace.y, expected["iv"], equal_nan=True)
-    np.testing.assert_allclose(
-        np.asarray(trace.customdata)[:, :3].astype(float),
-        expected[["strike", "moneyness", "atm_distance"]].to_numpy(), equal_nan=True,
-    )
-    assert list(np.asarray(trace.customdata)[:, 3]) == expected["selection_status"].tolist()
+    assert (expected["status"] == "interpolated").all()
+    assert all(text.startswith("Interpolated") for text in np.asarray(trace.customdata)[:, 3])
     assert trace.connectgaps is False
     assert len(trace.x) == len(result.expiries)
     before = figures[-1].to_json()
@@ -450,7 +447,7 @@ def test_atm_uses_raw_all_expiries_independent_of_view_controls(monkeypatch):
     assert figures[-1].to_json() == before
 
 
-def test_atm_rejected_expiries_remain_gaps_and_have_visible_status(monkeypatch):
+def test_atm_expiries_without_a_bracket_remain_gaps_and_list_their_forward(monkeypatch):
     def sparse_result(result):
         # Retain only a wing quote in one expiry; other expiries have no IV.
         result.iv_surface[:] = np.nan
@@ -460,10 +457,18 @@ def test_atm_rejected_expiries_remain_gaps_and_have_visible_status(monkeypatch):
     _patch_iv_build(monkeypatch, sparse_result)
     app = _app()
     assert not app.exception
-    details = app.dataframe[0].value
+    (expander,) = [e for e in app.expander if e.label == "ATM selection details"]
+    details = expander.dataframe[0].value
+    assert {
+        "forward_price", "lower_strike", "upper_strike", "bracket_width", "status",
+    } <= set(details.columns)
     assert details["iv"].isna().all()
-    assert set(details["selection_status"]) == {"outside_bound", "no_finite_iv"}
-    assert any("remain gaps" in item.value for item in app.info)
+    assert set(details["status"]) == {"missing_side"}
+    assert details["forward_price"].notna().all()
+    # The one quote is the lowest strike, below every forward.
+    assert details["lower_strike"].notna().sum() == 1
+    assert details["upper_strike"].isna().all()
+    assert any("have no ATM IV and remain gaps" in item.value for item in app.info)
 
 
 def test_all_views_follow_the_raw_deribit_chain(monkeypatch):
@@ -770,12 +775,11 @@ def test_atm_chart_shades_the_band_and_explains_it(monkeypatch):
     (line,) = _line_traces(figure)
     customdata = np.asarray(line.customdata)
     np.testing.assert_allclose(
-        customdata[:, 5:7].astype(float),
+        customdata[:, 4:6].astype(float),
         expected[["band_low", "band_high"]].to_numpy(), equal_nan=True,
     )
     assert np.isfinite(expected["band_low"]).any()
-    assert "IV from: %{customdata[4]}" in line.hovertemplate
-    assert "bid–ask display band of %{customdata[4]}:" in line.hovertemplate
+    assert "bid–ask display band: %{customdata[4]" in line.hovertemplate
 
 
 SURFACE_CAPTION = (

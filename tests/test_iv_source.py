@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from options_analytics import deribit
+from options_analytics.chain import DAYS_PER_YEAR
 from options_analytics.iv_source import (
     build_iv_source_surface,
     contract_iv,
@@ -359,3 +360,25 @@ def test_quote_midpoint_otm_side_follows_each_expiry_forward(chain):
         assert below <= {"put", "missing"}
         assert above <= {"call", "missing"}
 
+
+
+@pytest.mark.parametrize(
+    ("source", "short_iv", "long_iv"),
+    [("Exchange mark", 0.35087, 0.39674), ("Quote midpoint", 0.35112, 0.39678)],
+)
+def test_atm_iv_on_the_frozen_snapshot(chain, source, short_iv, long_iv):
+    from options_analytics.iv_source import iv_source_long_frame
+    from options_analytics.surface_transforms import atm_term_structure_frame
+
+    atm = atm_term_structure_frame(
+        iv_source_long_frame(build_iv_source_surface(chain, source))
+    )
+    days = atm["tau"] * DAYS_PER_YEAR
+    short = atm.loc[np.isclose(days, 0.70, atol=0.01)].iloc[0]
+    long = atm.loc[np.isclose(days, 343.7, atol=0.05)].iloc[0]
+
+    assert short[["lower_strike", "upper_strike"]].tolist() == [82_000, 82_500]
+    assert short["iv"] == pytest.approx(short_iv, abs=1e-4)
+    assert long[["lower_strike", "upper_strike"]].tolist() == [86_000, 88_000]
+    assert long["iv"] == pytest.approx(long_iv, abs=1e-4)
+    assert (atm["status"] == "interpolated").all()

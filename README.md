@@ -96,7 +96,7 @@ Streamlit; the page lives in `app.py` and `dashboard/`.
 | `deribit` | Fetch, validate and parse Deribit snapshots |
 | `solver` | Black-Scholes pricing and the IV root finder |
 | `iv_source` | Per-contract IV, the Call/Put combine rule, the bid–ask band |
-| `surface_transforms` | Surface grid, interpolation, ATM proxy |
+| `surface_transforms` | Surface grid, interpolation, ATM IV |
 | `positioning` | Open interest, gamma and GEX by strike |
 | `saved_analysis` | Save file format and validation |
 | `visualization` | Plotly figures |

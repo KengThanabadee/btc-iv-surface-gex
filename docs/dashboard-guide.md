@@ -132,7 +132,7 @@ IV chart between two sources:
   removes 148 midpoints, all in the money.
 
 The selector changes only the IV charts, never OI or GEX, and reuses the
-loaded snapshot. Both sources follow the same OTM IV and ATM proxy rules;
+loaded snapshot. Both sources follow the same OTM IV and ATM IV rules;
 a contract whose selected-source IV is unusable is missing, never filled from
 the other source. Hover names the IV source beside each IV value.
 
@@ -273,16 +273,33 @@ names the option the band belongs to, the same one as "IV from".
 
 ### ATM term structure
 
-The ATM term structure shows near-ATM IV across every expiry. Each expiry uses
-the nearest finite OTM IV within 2% of the forward in `K / F`, averaging
-equally near
-strikes; expiries without one stay gaps, and a note under the chart counts
-them. Numerical maturity (`tau`) spaces the dates. The same bid–ask display
-band is shaded around the line: each expiry takes the band edges of its chosen
-strikes, averaged like IV, and an edge missing on any averaged strike stays
-missing. Hover names the option behind the line and band ("IV from"). The **Reading the
-bid–ask shading** expander explains the band, and
-the **ATM selection details** expander lists every expiry's status.
+The ATM term structure shows ATM IV, the IV at each expiry's forward
+(`K = F`), across every expiry. Numerical maturity (`tau`) spaces the dates.
+
+Each expiry takes the nearest strike with a finite OTM IV strictly below the
+forward and the nearest at or above it. Their total variances `IV² × tau`
+are interpolated linearly in `ln(K / F)` to `ln(K / F) = 0` and converted
+back to IV, the same total-variance convention as the surface fill. A strike
+exactly at the forward gives its own IV. Without a finite strike on both
+sides the expiry's ATM IV is missing, never extrapolated, and a note under
+the chart counts the gaps. On the frozen snapshot every expiry is
+interpolated under both IV sources; the widest bracket is $82,000–$84,000 at
+70.7 days, a bracket width of 0.024.
+
+The bid–ask display band is shaded around the line: each edge is
+interpolated at the forward between the same two strikes, and an edge
+missing at either strike stays missing. Hover shows the forward, each
+bracketing strike with its IV, the bracket width `ln(upper / lower)` and the
+status. The **Reading the bid–ask shading** expander explains the band, and
+the **ATM selection details** expander lists every expiry's forward,
+bracketing strikes and IVs, bracket width and status:
+
+- `interpolated`: both bracketing strikes found; ATM IV is interpolated.
+- `at_strike`: a strike sits at the forward; both bracketing columns are
+  that strike, with bracket width 0.
+- `missing_side`: one side of the forward has no finite OTM IV; the side
+  that exists is listed and ATM IV is missing.
+- `no_forward`: the expiry has no forward, so it has no ATM IV.
 
 ## Save and reopen
 
@@ -400,7 +417,7 @@ Signatures and arguments are documented in docstrings.
 - `options_analytics.iv_source`: per-contract IV for each IV source, the
   OTM IV rule and the bid–ask band.
 - `options_analytics.surface_transforms`: the chart frame, the 2D surface
-  interpolation, the ATM proxy and the dashboard's surface choices.
+  interpolation, ATM IV and the dashboard's surface choices.
 - `options_analytics.positioning`: OI and GEX by strike, gamma, strike
   coverage and the Near spot range.
 - `options_analytics.saved_analysis`: the saved file format, its validation
@@ -419,8 +436,8 @@ IV grids are expiry rows by strike columns:
 - Time to expiry uses a 365-day year; IV is undefined at expiry (`T > 0`).
 - The GEX sign is a chosen customer/dealer assumption, not observed dealer
   inventory.
-- The ATM proxy accepts only the nearest finite IV within 2% of the forward; equally
-  near listed strikes are averaged.
+- ATM IV needs a finite OTM IV strike on each side of the forward; it is
+  interpolated between them and never extrapolated.
 - Interpolation fills inside the observed range only; there is no
   extrapolation.
 - The surface is an interpolated display grid, not an arbitrage-free fitted
