@@ -1,19 +1,17 @@
 > **Research record — 2026-11-03:** the project is now Deribit only. `experiments/compare_bybit_mark_iv.py` and the frozen Bybit snapshot it read were removed; the script ran on commit `c15ac1c`, the commit before the removal. Recover it with `git show c15ac1c:experiments/compare_bybit_mark_iv.py`. Reproduce commands below refer to that commit.
 
-> **Historical status — 2026-11-02:** the [accepted spec](../.scratch/options-dashboard/spec.md) takes precedence. The original pending/scope/acceptance text below is history, not the latest decision status. Under the reported-underlying assumption the gap in the frozen fixture narrows, but Bybit's full pricing convention is not established. Bybit is outside this Deribit dashboard increment, and source, price kind and input basis stay separate. The original results, numbers and scripts are preserved in full.
-
 # Bybit midpoint IV versus exchange mark IV
 
 Offline experiment only. Runtime/dashboard and pricing contracts are unchanged.
 
 Snapshot: **2026-09-02T12:58:21.965864Z**, 660 individual BTC option contracts.
-Current app default: spot Black–Scholes, r=0.00% continuously compounded, shared index S=76653.09446908, ACT/365.25, expiry at 08:00 UTC parsed from symbol.
+App default at the time: spot Black–Scholes, r=0.00% continuously compounded, shared index S=76653.09446908, ACT/365.25, expiry at 08:00 UTC parsed from symbol.
 The response server clock is 2026-09-02T12:58:21.870000+00:00, about 95.864 ms before local capture. The app uses local frozen capture time for tau, not the server clock or today's date.
-No Combined or interpolated IV is used in the comparison. Each row retains its Call/Put identity.
+No blended Call/Put or interpolated IV is used in the comparison. Each row retains its Call/Put identity.
 
 ## What is being compared
 
-1. **Mid:** invert the arithmetic midpoint of usable bid/ask prices exactly as in the current app, then subtract Bybit markIv.
+1. **Mid:** invert the arithmetic midpoint of usable bid/ask prices exactly as in the app at the time, then subtract Bybit markIv.
 2. **Mark:** invert Bybit markPrice with the same spot/rate/tau/solver, then subtract markIv. This changes the price input only.
 3. **Underlying diagnostic:** invert markPrice with reported underlyingPrice instead of index; keep r=0 and ACT/365.25. This is a labeled sensitivity experiment, not a changed app or a verified full exchange convention.
 4. **Mid + assumed F, D=1:** invert midpoint with reported underlyingPrice treated as F in a Black-76 forward-price form, discount factor D=1. The existing bs_price(F,K,T,r=0) is algebraically equivalent in this case; no nonzero carry rate is applied again. Frozen ACT/365.25, quote units and ATM cohort stay unchanged.
@@ -68,7 +66,7 @@ The 565 rows where both primary inversions succeed are separately summarized in 
 
 On the same 603 contracts solved in both mark profiles, median absolute gap falls from 1.3480 to 0.0096 pp; P95 falls from 24.7309 to 0.0220 pp. Thus this reduction is not explained by comparing different surviving contract sets.
 
-The same root finder fits exchange mark IV much more closely after changing only the underlying input. This is direct evidence that input basis contributes substantially in this saved batch. It does not prove Bybit's full pricing formula, discount rate, day count or timing. Reported underlyingPrice differs from index and is constant within each expiry; the current app does not use it. Remaining discrepancies are not assigned a definite cause.
+The same root finder fits exchange mark IV much more closely after changing only the underlying input. This is direct evidence that input basis contributes substantially in this saved batch. It does not prove Bybit's full pricing formula, discount rate, day count or timing. Reported underlyingPrice differs from index and is constant within each expiry; the app at the time did not use it. Remaining discrepancies are not assigned a definite cause.
 
 ## Added case: midpoint + assumed forward reference, D=1
 
@@ -138,7 +136,7 @@ Selection includes nearest strikes at short/long expiries, large gaps and failur
 
 ## Interpretation and reproduction
 
-With the current app inputs, the all-contract midpoint/mark-IV differences are material and tail-heavy; near-ATM differences are smaller. Replacing midpoint by markPrice narrows but does not remove the difference. Successful roots reprice their supplied prices closely, so a midpoint-versus-mark mismatch alone is not evidence of a broken root finder. The reported-underlying diagnostic supports an input/convention explanation, without certifying exchange parity or changing production behavior.
+With the app's inputs at the time, the all-contract midpoint/mark-IV differences are material and tail-heavy; near-ATM differences are smaller. Replacing midpoint by markPrice narrows but does not remove the difference. Successful roots reprice their supplied prices closely, so a midpoint-versus-mark mismatch alone is not evidence of a broken root finder. The reported-underlying diagnostic supports an input/convention explanation, without certifying exchange parity or changing production behavior.
 
 ```sh
 .venv/bin/python -B experiments/compare_bybit_mark_iv.py

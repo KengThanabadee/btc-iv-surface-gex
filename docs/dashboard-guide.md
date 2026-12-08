@@ -418,7 +418,7 @@ Signatures and arguments are documented in docstrings.
 
 - `options_analytics.deribit`: fetches, loads and validates Deribit snapshots
   and parses them into the option-chain DataFrame.
-- `options_analytics.chain`: shared parsing helpers: time to expiry, number
+- `options_analytics.chain`: shared parsing helpers: expiry forwards, time to expiry, number
   parsing, bid/ask mid and UTC timestamps.
 - `options_analytics.solver`: Black-Scholes pricing and the IV root finder.
 - `options_analytics.iv_source`: per-contract IV for each IV source, the

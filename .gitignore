@@ -223,3 +223,6 @@ __marimo__/
 # Local-only research: raw reviews, logs and screenshots of other sites
 docs/reference-reviews/
 docs/history/
+
+# Local specs and tickets (agent workflow)
+.scratch/

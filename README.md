@@ -1,5 +1,7 @@
 # crypto-options-analytics
 
+**Status: v1 complete, no longer actively developed.**
+
 An interactive dashboard for Bitcoin options on Deribit, built from the raw
 exchange API. It shows where open interest and dealer gamma sit by strike,
 and how implied volatility (IV) changes across strikes and expiries: an IV
@@ -12,6 +14,7 @@ as a file that reopens to the same numbers. It is a research tool, not
 trading infrastructure, and not financial advice.
 
 **Live demo: [crypto-options-analytics.streamlit.app](https://crypto-options-analytics.streamlit.app)**
+(it sleeps when idle; the first visit wakes it, which takes about a minute)
 
 ![Open interest by strike in BTC above net gamma exposure by strike in USD per 1% BTC move, sharing one strike axis with a dashed index line.](docs/images/oi-gex.jpg)
 
@@ -99,7 +102,8 @@ Streamlit; the page lives in `app.py` and `dashboard/`.
 | --- | --- |
 | `deribit` | Fetch, validate and parse Deribit snapshots |
 | `solver` | Black-Scholes pricing and the IV root finder |
-| `iv_source` | Per-contract IV, the Call/Put combine rule, the bid–ask band |
+| `chain` | Shared parsing helpers, expiry forwards and time to expiry |
+| `iv_source` | Per-contract IV, OTM IV selection, the bid–ask band |
 | `surface_transforms` | Surface grid, interpolation, ATM IV |
 | `positioning` | Open interest, gamma and GEX by strike |
 | `saved_analysis` | Save file format and validation |
@@ -107,13 +111,16 @@ Streamlit; the page lives in `app.py` and `dashboard/`.
 
 `experiments/` holds the research behind the choices: interpolation
 methods compared on held-out points, Deribit's IV convention checked, and
-mark IV compared with a second exchange.
+midpoint IV compared with mark IV on a second exchange (Bybit).
 
 ## Limitations
 
-- Black-Scholes European assumptions; Bitcoin on Deribit only.
-- The GEX sign is a chosen scenario, not observed dealer inventory.
-- The surface is an interpolated display, not an arbitrage-free fit.
+- Black-Scholes European assumptions; Bitcoin options on Deribit only.
+- GEX depends on which side dealers take, and that side is an assumption the
+  user sets, not observed dealer inventory.
+- The interpolated surface is a display, not an arbitrage-free fit, and it
+  covers only the range of observed data; nothing is extrapolated.
+- Every number comes from one snapshot at capture time; there is no history.
 
 ## More detail
 
