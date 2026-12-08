@@ -1,4 +1,4 @@
-# Crypto options analytics
+# Bitcoin IV surface & GEX
 
 Analytics on a Deribit BTC options snapshot: open interest, gamma exposure and
 implied volatility.

@@ -1,4 +1,4 @@
-# crypto-options-analytics
+# Bitcoin Implied Volatility Surface & Gamma Exposure
 
 **Status: v1 complete, no longer actively developed.**
 
@@ -13,7 +13,7 @@ checked-in snapshot, pulls a live one with one click, and saves an analysis
 as a file that reopens to the same numbers. It is a research tool, not
 trading infrastructure, and not financial advice.
 
-**Live demo: [crypto-options-analytics.streamlit.app](https://crypto-options-analytics.streamlit.app)**
+**Live demo: [btc-iv-surface-gex.streamlit.app](https://btc-iv-surface-gex.streamlit.app)**
 (it sleeps when idle; the first visit wakes it, which takes about a minute)
 
 ![Open interest by strike in BTC above net gamma exposure by strike in USD per 1% BTC move, sharing one strike axis with a dashed index line.](docs/images/oi-gex.jpg)

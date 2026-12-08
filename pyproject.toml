@@ -3,7 +3,7 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "crypto-options-analytics"
+name = "btc-iv-surface-gex"
 version = "1.0.0"
 description = "Deribit options dashboard with open interest, gamma exposure (GEX) and implied volatility (IV)."
 readme = "README.md"
