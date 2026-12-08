@@ -61,7 +61,9 @@ Launch the dashboard with `.venv/bin/python -m streamlit run app.py`.
 A change to a chart or the page is done once you have opened the dashboard
 and looked at every chart it touches in dark and light;
 `scripts/capture_readme_images.py` screenshots them (`--states` for every
-IV surface range and view). Check hover and other interactions in a browser.
+IV surface range and view). Then, in a browser, use every control the change
+touches and confirm the other controls keep their state across reruns and
+Fetch latest (zoom, toggles, checkboxes), and that hover reads correctly.
 Before stating a fact about strike coverage or quote quality, run
 `scripts/snapshot_coverage.py`.
 
