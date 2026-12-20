@@ -110,8 +110,10 @@ Streamlit; the page lives in `app.py` and `dashboard/`.
 | `visualization` | Plotly figures |
 
 `experiments/` holds the research behind the choices: interpolation
-methods compared on held-out points, Deribit's IV convention checked, and
-midpoint IV compared with mark IV on a second exchange (Bybit).
+methods compared on held-out points and Deribit's IV convention checked.
+It also keeps the record of an earlier Bybit version of the project, which
+compared midpoint IV with Bybit's mark IV; that script and snapshot were
+removed when the project moved to Deribit only.
 
 ## Limitations
 
